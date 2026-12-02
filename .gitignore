@@ -1,0 +1,7 @@
+# Rust エンジンのビルド成果物（engine/ は次ステップで作成予定）
+/engine/target/
+# エンジンが生成する HTML の出力先（生成物なのでコミットしない）
+/public/
+# Claude Code の個人用ローカル設定
+/.claude/settings.local.json
+.DS_Store
