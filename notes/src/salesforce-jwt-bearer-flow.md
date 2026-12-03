@@ -70,6 +70,10 @@ Salesforce のヘルプ記事「SOAP API login() retirement in versions 31.0–6
 - JWT Bearer フローの公式ヘルプの本文は、JavaScript で描画されるページで取得できなかった。クレームや証明書の条件は、検索結果に含まれる公式ヘルプの要約から書いている。
 - `sf org login jwt` のオプションなど、Salesforce CLI 側の具体的なコマンドは、公式ページが 403 で読めず確認していない。
 
+## [[salesforce-auth-moc]] の中での位置づけ
+
+[[dataloader-cli-oauth]] で残った「無人バッチをどう認証するか」への候補。接続先のアプリは [[salesforce-external-client-app]] で用意する。
+
 ## 出典
 
 - [OAuth 2.0 JWT Bearer Flow for Server-to-Server Integration（Salesforce ヘルプ）](https://help.salesforce.com/s/articleView?language=en_US&id=sf.remoteaccess_oauth_jwt_flow.htm&type=5) — 本文は取得できず、検索結果の要約のみ参照

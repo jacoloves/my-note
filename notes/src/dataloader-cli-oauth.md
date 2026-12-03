@@ -55,6 +55,10 @@ Given final block not properly padded
 - Summer '27 での廃止は「予定」。対象は API バージョン 31.0〜64.0 の `login()` で、Salesforce のヘルプ記事（2026-10-12 公開）に記載がある。影響範囲の詳細は公式のリリースノートで確認する。
 - この整理は記事本文のテキストから作っている。記事中のスクリーンショット（約10枚）の内容は読めていない。
 
+## [[salesforce-auth-moc]] の中での位置づけ
+
+連携認証の話の入口。ここで出た問題（CLI の無人実行で OAuth が使えない）に、[[salesforce-external-client-app]] と [[salesforce-jwt-bearer-flow]] が答える形になっている。
+
 ## 出典
 
 - [【Salesforce】Summer '27のSOAP API login()廃止で、DataLoaderの無人バッチ（CLI）はどうなる？──OAuth化を試してみた（Qiita, 2026-07-15, Hibiki Ishida）](https://qiita.com/hibiki-ishida/items/960914041ee64218ab08)

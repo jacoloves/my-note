@@ -62,6 +62,10 @@ Salesforce Ben の整理（Summer '25 時点）では次のとおり。
 - 接続アプリから ECA への移行機能が存在する、という記述は Salesforce Ben にある。手順や条件は確認していない。
 - 比較表の多くは第三者記事の整理で、Summer '25 時点の GA 機能に基づく。現行のリリースでは差が縮まっている可能性がある。
 
+## [[salesforce-auth-moc]] の中での位置づけ
+
+OAuth 接続の入れ物にあたる。[[dataloader-cli-oauth]] の GUI 側の設定はこの上に乗り、[[salesforce-jwt-bearer-flow]] のような無人実行向けのフローも、このアプリに設定する。
+
 ## 出典
 
 - [Use External Client Apps When Connected Apps Won't Do（Trailhead）](https://trailhead.salesforce.com/content/learn/modules/external-client-app-basics/use-external-client-apps-when-connected-apps-wont-do)
