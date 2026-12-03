@@ -15,6 +15,10 @@ Salesforce への外部連携の認証まわり（SOAP `login()` 廃止から OA
 - [[salesforce-external-client-app]] — OAuth 接続の入れ物。接続アプリの後継で、開発者向けの Settings と管理者向けの Policies に分かれる。
 - [[salesforce-jwt-bearer-flow]] — 証明書で署名した JWT でトークンを得るフロー。ブラウザ操作を挟まないので、無人バッチの本命候補。
 
+## 廃止される方式
+
+- [[salesforce-oauth-username-password-flow]] — パスワードを直接渡す OAuth フロー。接続アプリ向けに廃止予定で、移行先は Client Credentials や JWT Bearer。SOAP `login()` の廃止とは別の話。
+
 ## 関係
 
 ```mermaid
@@ -23,6 +27,8 @@ flowchart TD
     B -->|OAuth の入れ物| C[salesforce-external-client-app]
     B -->|無人実行の認証| D[salesforce-jwt-bearer-flow]
     C -->|JWT Bearer に対応| D
+    E[salesforce-oauth-username-password-flow] -->|移行先| D
+    E -.->|ECA は非対応| C
 ```
 
 ## 読む順番
@@ -30,6 +36,7 @@ flowchart TD
 1. [[dataloader-cli-oauth]] で、何が困るのかを掴む。
 2. [[salesforce-external-client-app]] で、OAuth の入れ物を知る。
 3. [[salesforce-jwt-bearer-flow]] で、無人実行の認証方法を知る。
+4. [[salesforce-oauth-username-password-flow]] で、廃止される側の方式と移行先の使い分けを知る。
 
 ## まだノートになっていないこと
 

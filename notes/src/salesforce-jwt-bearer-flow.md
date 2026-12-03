@@ -41,7 +41,7 @@ sequenceDiagram
 
 - Salesforce の案内では、連携用のIDが1つで足りるなら Client Credentials フローを推奨している。
 - 同じ組織内で複数のユーザー名として接続したいときは、JWT Bearer フローを使う。
-- どちらも ECA に対応している。Username-Password フローは ECA に対応しておらず、Client Credentials または JWT Bearer への移行が案内されている。
+- どちらも ECA に対応している。[[salesforce-oauth-username-password-flow|Username-Password フロー]]は ECA に対応しておらず、Client Credentials または JWT Bearer への移行が案内されている。
 
 ## SOAP login() 廃止との関係
 

@@ -52,7 +52,7 @@ Salesforce Ben の整理（Summer '25 時点）では次のとおり。
 | 対応 | フロー |
 |------|--------|
 | ECA / 接続アプリの両方 | Web Server、User-Agent、Refresh Token、Token Exchange、JWT Bearer、Client Credentials、Device、Asset Token、Headless Identity |
-| 接続アプリのみ | Username-Password、SAML Bearer Assertion |
+| 接続アプリのみ | Username-Password（[[salesforce-oauth-username-password-flow]]）、SAML Bearer Assertion |
 
 [[salesforce-jwt-bearer-flow|JWT Bearer]] と Client Credentials は ECA でも使える。ブラウザでの対話を挟まない無人実行向けのフローなので、[[dataloader-cli-oauth]] で挙がっていた「無人バッチをどう OAuth 化するか」の候補になりうる。ただし、DataLoader CLI がそれらを扱えるかは別問題で、このノートでは確認していない。
 
