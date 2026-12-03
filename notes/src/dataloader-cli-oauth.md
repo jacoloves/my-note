@@ -47,11 +47,12 @@ Given final block not properly padded
 - CLI が内部で SOAP `login()` を強制しているわけではなく、CLI でも OAuth 自体は使える。
 - ただし OAuth 2.0 Web Server フローは、CLI から呼んでもブラウザでの対話が前提になる。夜間バッチのような完全無人・定期実行とは相性が悪い。
 - 著者が確認した範囲では、公式ドキュメント（DataLoader Guide, Summer '26 / v67 の「Run in Batch Mode」章）で無人・定期実行向けに案内されている認証は、暗号化した `sfdc.password` のみ。ガイドには「OAuth でログインするなら `sfdc.password` を削除する」という記載があり、CLI の OAuth Web Server フローは v64.0.1 以降で使える。
-- 次の一手として著者が挙げているのは、JWT Bearer フロー（証明書ベースの無人認証）が DataLoader CLI で使えるかの検証と、Salesforce CLI など別の無人実行手段への移行の検討。JWT は記事では未検証。
+- 次の一手として著者が挙げているのは、[[salesforce-jwt-bearer-flow|JWT Bearer フロー]]（証明書ベースの無人認証）が DataLoader CLI で使えるかの検証と、Salesforce CLI など別の無人実行手段への移行の検討。JWT は記事では未検証。
+- 記事の公開後に確認できた公式情報: SOAP `login()` の廃止は Salesforce のヘルプ記事でも告知されている。また Trailblazer Community の回答では、CLI の JWT Bearer 対応は「予定」とされている。詳細は [[salesforce-jwt-bearer-flow]] を参照。
 
 ## 注意点
 
-- Summer '27 での廃止は記事内でも「予定」。時期や影響範囲は、公式のロードマップ・リリースノートで要確認。
+- Summer '27 での廃止は「予定」。対象は API バージョン 31.0〜64.0 の `login()` で、Salesforce のヘルプ記事（2026-10-12 公開）に記載がある。影響範囲の詳細は公式のリリースノートで確認する。
 - この整理は記事本文のテキストから作っている。記事中のスクリーンショット（約10枚）の内容は読めていない。
 
 ## 出典
