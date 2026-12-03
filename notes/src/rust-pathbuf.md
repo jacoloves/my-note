@@ -102,6 +102,7 @@ assert!(!Path::new("/etc/passwd").starts_with("/e"));
 | `display()` | 表示用の型 | 表示時に置換されることがある |
 
 `PathBuf`は`Display`を実装していないので、`println!("{}", path.display())`のように書く。
+[[rust-thiserror|thiserror]]の`#[error("...")]`内では例外的に`{path}`と直接書ける。
 
 ### `exists()`はエラーも`false`になる
 
