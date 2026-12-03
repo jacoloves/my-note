@@ -10,6 +10,10 @@ Salesforce への外部連携の認証まわり（SOAP `login()` 廃止から OA
 
 - [[dataloader-cli-oauth]] — Summer '27 の SOAP `login()` 廃止で、DataLoader の無人バッチがどうなるかを検証した記事の整理。ここから全体が始まった。GUI は OAuth で通るが、CLI はブラウザでの認可が挟まる。
 
+## 背景知識
+
+- [[salesforce-seasonal-releases]] — Spring / Summer / Winter の年3回リリース。「Summer '27 で廃止」のようなリリース名から時期を読むための前提。
+
 ## 認証の部品
 
 - [[salesforce-external-client-app]] — OAuth 接続の入れ物。接続アプリの後継で、開発者向けの Settings と管理者向けの Policies に分かれる。

@@ -4,7 +4,7 @@ updated: 2026-12-03
 ---
 # DataLoader CLI の OAuth 化（SOAP API login() 廃止対応）
 
-Salesforce の Summer '27 で SOAP API の `login()` が廃止される予定、という前提で、DataLoader の無人バッチ（CLI）がどうなるかを先行検証した記事の整理。記事は著者個人の検証記録で、公式手順ではない。
+Salesforce の Summer '27（[[salesforce-seasonal-releases|季節リリース]]の1つ）で SOAP API の `login()` が廃止される予定、という前提で、DataLoader の無人バッチ（CLI）がどうなるかを先行検証した記事の整理。記事は著者個人の検証記録で、公式手順ではない。
 
 ## 背景
 
