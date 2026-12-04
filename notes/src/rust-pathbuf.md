@@ -95,6 +95,8 @@ assert!(!Path::new("/etc/passwd").starts_with("/e"));
 
 ### 文字列への変換は失敗しうる
 
+`to_str()`の`None`を[[rust-unwrap|unwrap()]]すると、UTF-8でないパスでpanicする。
+
 | メソッド | 戻り値 | UTF-8 でない場合 |
 |---|---|---|
 | `to_str()` | `Option<&str>` | `None` |
