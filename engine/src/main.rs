@@ -1,11 +1,13 @@
 //! my-note エンジンの CLI。
 //!
-//! step2 時点の使い方:
+//! step3 時点の使い方:
 //! - `cargo run` / `cargo run -- <dir>`         … ノート一覧を表示
 //! - `cargo run -- <dir> <slug>`                … そのノートの本文を HTML にして表示
+//!   （存在しないノートへの `[[...]]` があれば、標準エラー出力に警告を出す）
 //!
 //! build / serve サブコマンドは後の step で追加する。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -50,7 +52,22 @@ fn main() -> ExitCode {
         // slug あり: そのノートの本文を HTML にして表示する。
         Some(slug) => match notes.iter().find(|note| note.slug == slug) {
             Some(note) => {
-                print!("{}", render_markdown(&note.body));
+                // wikilink の解決に使う「slug → タイトル」の表（step5 で site.rs に移す）。
+                let titles: HashMap<String, String> = notes
+                    .iter()
+                    .map(|note| (note.slug.clone(), note.title.clone()))
+                    .collect();
+
+                let rendered = render_markdown(&note.body, &titles);
+                print!("{}", rendered.html);
+
+                // 存在しないノートへのリンクは警告にとどめる（HTML は出力済み・終了コードは 0）。
+                for target in &rendered.broken_links {
+                    eprintln!(
+                        "警告: {slug}.md の [[{target}]] のリンク先が見つかりません\n  原因: {} に {target}.md がありません\n  対処: slug の綴りを確認するか、{target}.md を作成してください。",
+                        dir.display()
+                    );
+                }
                 ExitCode::SUCCESS
             }
             None => {
