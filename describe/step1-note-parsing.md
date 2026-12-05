@@ -24,7 +24,7 @@ flowchart LR
 ## 進め方（TDD）
 
 | 手順 | 内容 | 期待する結果 |
-|---|---|---|
+| --- | --- | --- |
 | 1 | cargo プロジェクト作成・依存追加 | `cargo build` が通る |
 | 2 | エラー型 `error.rs`・`lib.rs` | コンパイルが通る |
 | 3 | **Red**: `note.rs` に型・関数の枠（中身は `todo!()`）とテストを書く | `cargo test` で 11 件失敗 |
@@ -364,7 +364,7 @@ cargo test --lib
 #### 解説: テストの書き方
 
 | 書き方 | 意味 |
-|---|---|
+| --- | --- |
 | `#[cfg(test)] mod tests` | `cargo test` のときだけコンパイルされるモジュール。通常ビルドには含まれない |
 | `use super::*;` | 親モジュール（note.rs）の private 関数も含めて全部使えるようにする |
 | `.unwrap()` / `.unwrap_err()` | テストでは「Ok/Err でなければ panic＝テスト失敗」でよいので使ってよい（本体コードでは使わない） |
@@ -602,40 +602,47 @@ cargo test --lib
 ### 解説: 1関数ずつ
 
 #### `parse_note` — 全体の司令塔
+
 - `validate_slug(slug)?;` の `?` は「`Err` ならその場で呼び出し元へ return、`Ok` なら中身を取り出す」。エラー処理の `if err != nil { return err }`（Go）を1文字で書ける。
 - `strip_prefix('\u{FEFF}')`: BOM（Windows のメモ帳などが先頭に付ける不可視文字）があれば除く。`unwrap_or(source)` で「無ければ元のまま」。
 - `replace("\r\n", "\n")`: ここで新しい `String` を作る（`normalized`）。以降の関数はこの `String` を借用（`&normalized`）して使う。
 - 最後に `to_string()` で借用（`&str`）から所有（`String`）に変換して `Note` に詰める。`Note` は関数を抜けた後も生き続けるので、借用のままでは持てない。
 
 #### `load_note` — I/O だけを担当
+
 - `file_stem()`: `notes/src/moc.md` → `moc`。戻り値は `Option<&OsStr>`（OS のファイル名は UTF-8 とは限らないため）。
 - `.and_then(|s| s.to_str())`: UTF-8 に変換できれば `Some(&str)`。
 - `.unwrap_or_default()`: `None` なら `""`。空文字は `validate_slug` で `InvalidSlug` になるので、panic せずにエラーとして扱える。
 - `map_err(|source| NoteError::Io { ... })`: `std::io::Error` を自前のエラー型に包み直す。**どのファイルで失敗したか（path）を追加**するのが目的（io::Error 単体にはパスが含まれない）。
 
 #### `load_notes` — ディレクトリ単位
+
 - `let io_err = |source| ...`: 同じ `map_err` を2回使うのでクロージャにまとめた。
 - `is_some_and(|ext| ext == "md")`: `Option` が `Some` かつ条件を満たすときだけ true。`Some(x) if x == "md"` の短縮形。
 - **fail-fast（最初のエラーで止める）を選んだ理由**: 壊れたノートを含んだまま HTML を作ると、リンク切れなどの二次的な問題が起きて原因を追いにくい。代替案は下の比較表。
 
 #### `split_frontmatter` — ライフタイムの出番
+
 - `<'a>` と `&'a str`: 「戻り値の `&str` は引数 `source` の一部を指している」ことをコンパイラに伝える。これで**コピーせずに**本文の部分文字列を返せる。`slug` の方には `'a` を付けていない＝戻り値とは無関係、という意味にもなる。
 - `let Some(rest) = ... else { return ...; };`（let-else 構文）: パターンに合わなければ else 節で早期 return。ネストが深くならない。
 - `split_inclusive('\n')`: `lines()` と違い改行を残すので、`line.len()` を足していくとバイト位置が正確に求まる。`&rest[..offset]` のスライスはバイト位置で指定するため、この工夫が必要。
 - `trim_end_matches('\n') == "---"`: 末尾に改行がない最終行（`---` でファイルが終わる場合）にも対応する。
 
 #### `parse_frontmatter`
+
 - YAML パーサを使わず `split_once(':')` で自作した。frontmatter は `created`/`updated` の2キーだけなので、依存クレートを増やすほどではない（step0「依存を勝手に増やさない」）。
 - `line_no: index + 2`: エラーメッセージにファイル上の行番号を出して、すぐ直せるようにする。
 
 #### `validate_date`
+
 - `as_bytes()` でバイト列として検査する。日付は ASCII だけなので、`chars()` より単純に位置で判定できる。
 - `match i { 4 | 7 => ..., _ => ... }`: 5文字目と8文字目（0始まりで 4 と 7）は `-`、それ以外は数字。
 
 #### `extract_title`
+
 - `lines().find(...)`: 空でない最初の行を探す。
-- `strip_prefix("# ")`: `# ` で始まる行だけがタイトル。`#タイトル`（スペースなし）や `## 見出し` は CommonMark でも h1 ではないので、仕様と一致する。
-- `Some(title) if !title.trim().is_empty()`: match ガード。`# ` だけの空タイトルを弾く。
+- `strip_prefix("# ")`: `#` で始まる行だけがタイトル。`#タイトル`（スペースなし）や `## 見出し` は CommonMark でも h1 ではないので、仕様と一致する。
+- `Some(title) if !title.trim().is_empty()`: match ガード。`#` だけの空タイトルを弾く。
 
 ---
 
@@ -786,8 +793,8 @@ fn main() -> ExitCode {
 
 ```sh
 cargo run
-# evergreen-notes	エバーグリーンノート	(created: 2026-12-03, updated: 2026-12-03)
-# moc	MOC（Map of Content / ハブノート）	(created: 2026-12-03, updated: 2026-12-03)
+# evergreen-notes エバーグリーンノート (created: 2026-12-03, updated: 2026-12-03)
+# moc MOC（Map of Content / ハブノート） (created: 2026-12-03, updated: 2026-12-03)
 # 2 件のノートを読み込みました
 
 cargo run -- /nope    # エラー表示の確認
@@ -820,7 +827,7 @@ git commit -m "engine: step1 ノートの読み込みと frontmatter/タイト�
 ## 設計判断のトレードオフ
 
 | 論点 | 採用 | 代替案 | 採用理由 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | frontmatter の解析 | `split_once(':')` で自作 | `serde_yaml` 等の YAML パーサ | キーが2つだけ。依存を増やさず、エラーメッセージも自分で制御できる。キーが増えて入れ子などが必要になったら切り替える |
 | 日付の検査 | 形式（YYYY-MM-DD）だけを見る | `chrono` / `time` で実在する日付か検査 | 依存を増やさないため。日付で並べ替えるのは文字列比較で十分（ゼロ埋め形式なので辞書順＝日付順） |
 | 日付の型 | `Option<String>` | `NaiveDate` 等の日付型 | 同上。表示とソートにしか使わない |
