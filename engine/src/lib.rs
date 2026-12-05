@@ -6,3 +6,4 @@
 pub mod error;
 pub mod markdown;
 pub mod note;
+pub mod wikilink;
