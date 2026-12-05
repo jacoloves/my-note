@@ -1,11 +1,11 @@
 ---
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-06
 ---
 
 # Rustの`PathBuf`（所有する可変なパス）
 
-`std::path::PathBuf`は、所有権を持つ可変なパス型。借用側の`std::path::Path`と対になる。
+`std::path::PathBuf`は、所有権を持つ可変なパス型。[[rust-reference|借用]]側の`std::path::Path`と対になる。
 
 | 所有・可変 | 借用 | 中身 |
 |---|---|---|
