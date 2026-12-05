@@ -5,7 +5,7 @@ updated: 2026-12-06
 
 # Rustの参照と借用
 
-`&`は主に参照（reference）を表す。参照は所有権を持たずに値を指すポインタで、参照を作ることを借用（borrow）と呼ぶ。
+`&`は主に参照（reference）を表す。参照は[[rust-ownership|所有権]]を持たずに値を指すポインタで、参照を作ることを借用（borrow）と呼ぶ。
 
 ```rust
 fn length(s: &String) -> usize {  // 型の & : String への参照を受け取る
