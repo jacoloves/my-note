@@ -1,6 +1,6 @@
 ---
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # Anthropic Terraform Provider
@@ -53,7 +53,7 @@ provider "anthropic" {
 | `org:admin` のトークン（ログイン / WIF） | ○ | ○ | 別スコープが必要 |
 
 - 手元では `ant auth login --profile admin --scope org:admin`。Managed Agentsは通常のログインか、WIFなら `workspace:developer`。
-- CIではWIF。GitHub Actionsでの apply は、環境変数ではなくプロファイルを使うことが推奨されている。
+- CIではWIF。[[github-actions-billing|GitHub Actions]]での apply は、環境変数ではなくプロファイルを使うことが推奨されている。
 - キーやトークンを `provider` ブロックに書かない（planファイルに残る）。
 
 ## ガードレールに使えそうな機能

@@ -30,6 +30,8 @@ jobs:
 
 ## 料金（2026-12-05時点）
 
+GitHub側の詳細は[[github-actions-billing|GitHub Actionsの課金の仕組み]]。
+
 | 項目 | Blacksmith | GitHub-hosted |
 |---|---|---|
 | Linux x64 2vCPU（1分） | $0.004 | $0.006 |
@@ -38,7 +40,7 @@ jobs:
 
 - 大きいランナーは無料枠を比例して多く消費する（8vCPUなら実質750分。筆者換算）
 - Sticky disk、Dockerレイヤキャッシュは各$0.50/GB/月
-- GitHubが発表した「self-hostedランナーへの$0.002/分の課金」は延期されたまま、という二次情報がある。再開されると外部ランナーの損得に影響しうる
+- GitHubが発表した「self-hostedランナーへの$0.002/分の課金」は延期中。再開されると外部ランナーの損得に影響しうる
 
 ## 効く場面・効かない場面
 
@@ -99,6 +101,6 @@ https://buildersbox.corp-sansan.com/entry/2026/12/04/150000
 - [Blacksmith Pricing](https://www.blacksmith.sh/pricing)
 - [Blacksmith Security](https://www.blacksmith.sh/security)
 - [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
-- [self-hosted課金の延期（DEV Community、二次情報）](https://dev.to/sengi_runners/github-actions-self-hosted-runner-pricing-2026-the-postponed-platform-charge-and-what-a-runner-dbf)
+- [2026 pricing changes for GitHub Actions](https://github.com/resources/insights/2026-pricing-changes-for-github-actions)
 
 #github-actions #ci #blacksmith
