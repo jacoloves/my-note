@@ -1,21 +1,27 @@
-//! 数式（`$$...$$` / `\(...\)`）がソースのどこにあるかを調べる。
+//! 数式（`$$...$$` / `\(...\)`）を「不透明」にする（変換層の最初の段）。
 //!
 //! AGENTS.md の仕様では、数式の中の `[[...]]` や `#tag` は解釈しない。
 //! ところが pulldown-cmark は（`ENABLE_MATH` を有効にしない限り）数式を知らないので、
-//! `$$ [[moc]] $$` の `[[moc]]` も wikilink として Link イベントにしてしまう。
-//! また `\(` は CommonMark のエスケープとして扱われ、イベント上では `(` になってしまう。
+//! - `$$ [[moc]] $$` の `[[moc]]` を wikilink の Link イベントにする
+//! - `\(` を CommonMark のエスケープとして扱い、`(` にしてしまう
+//! - `$$a*b*c$$` の `*b*` を強調にしてしまう
 //!
-//! そこでイベントではなく**ソース文字列**を走査して、数式の範囲（バイト位置）を求める。
-//! wikilink の変換層は、Link イベントのソース上の位置がこの範囲内にあれば変換しない。
+//! そこで変換層の**最初**に、数式の部分のイベントを、元の文字列をそのまま持つ
+//! 1つの `InlineHtml` イベントに置き換える。`Text` ではなくなるので、後ろの層
+//! （wikilink・tag・step8 の URL 自動リンク）は数式を気にしなくてよくなる。
+//! コードの中をパーサが `Code` / コードブロックとして不透明に扱うのと同じ考え方。
+//!
+//! 数式の範囲は、イベントではなく**ソース文字列**を走査して求める
+//! （イベント上では `\(` が `(` になっていて区別できないため）。
 //!
 //! `ENABLE_MATH` を使わない理由:
 //! - `\(...\)` に対応していない（`$...$` / `$$...$$` のみ）
 //! - AGENTS.md にない `$x$`（インライン数式）まで有効になってしまう
-//! - HTML の出力が `<span class="math ...">` に変わり、step8（KaTeX）の設計を先取りしてしまう
+//! - HTML の出力が `<span class="math ...">` に変わる（KaTeX 用の出力は step8 で決める）
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Tag};
+use pulldown_cmark::{CowStr, Event, Tag, html};
 
 /// ディスプレイ数式の区切り（開き・閉じとも同じ）。
 const DISPLAY_DELIM: &str = "$$";
@@ -24,15 +30,110 @@ const INLINE_OPEN: &str = "\\(";
 /// インライン数式の閉じ。
 const INLINE_CLOSE: &str = "\\)";
 
+/// 数式の部分のイベントを、元の文字列を持つ `InlineHtml` に置き換える。
+///
+/// - `events`: `source` を `Parser::into_offset_iter` で解析したイベントと、そのソース上の範囲。
+/// - `source`: 解析した Markdown 本文。
+/// - 戻り値: 置き換えた後のイベント列（後ろの層は位置情報を使わないので、範囲は捨てる）。
+///
+/// 数式の中身は HTML エスケープして出すので、見た目は書いたとおりの文字列になる
+/// （`\(` の `\` も残る）。KaTeX で描画するための出力は step8 で決める。
+pub fn protect_math<'a>(events: Vec<(Event<'a>, Range<usize>)>, source: &'a str) -> Vec<Event<'a>> {
+    let math = math_ranges(source, &events);
+    // 数式ごとに「置き換えの InlineHtml をもう出したか」。数式に最初に触れたイベントの位置で1回だけ出す。
+    let mut emitted = vec![false; math.len()];
+    let mut out = Vec::new();
+
+    for (event, range) in events {
+        match event {
+            // 元の文字列そのままの Text（エスケープや実体参照ではない）: 数式の境界で切り分ける。
+            Event::Text(text) if text.as_ref() == &source[range.clone()] => {
+                split_text(&range, source, &math, &mut emitted, &mut out);
+            }
+            // それ以外のイベントは、丸ごと数式の中なら捨て、そうでなければそのまま流す。
+            // （数式の中の Link・強調・改行・エスケープされた `(` など）
+            event => match math.iter().position(|m| contains(m, &range)) {
+                Some(i) => emit_math(i, &math, source, &mut emitted, &mut out),
+                None => out.push(event),
+            },
+        }
+    }
+
+    out
+}
+
+/// 元の文字列そのままの Text（ソース上の範囲 `range`）を、数式の境界で切り分けて出す。
+///
+/// 例: `前 $$x$$ 後` → Text(`前 `) / InlineHtml(`$$x$$`) / Text(` 後`)
+fn split_text<'a>(
+    range: &Range<usize>,
+    source: &'a str,
+    math: &[Range<usize>],
+    emitted: &mut [bool],
+    out: &mut Vec<Event<'a>>,
+) {
+    let mut pos = range.start;
+
+    // この Text と重なる数式を、前から順に処理する（math は出現順に並んでいる）。
+    for (i, m) in math.iter().enumerate() {
+        if m.end <= pos || range.end <= m.start {
+            continue;
+        }
+        // 数式より前の部分は普通の Text。
+        if pos < m.start {
+            out.push(Event::Text(CowStr::Borrowed(&source[pos..m.start])));
+        }
+        emit_math(i, math, source, emitted, out);
+        pos = m.end;
+    }
+
+    // 最後の数式より後ろの部分は普通の Text。
+    if pos < range.end {
+        out.push(Event::Text(CowStr::Borrowed(&source[pos..range.end])));
+    }
+}
+
+/// `i` 番目の数式を、まだ出していなければ InlineHtml として出す。
+fn emit_math<'a>(
+    i: usize,
+    math: &[Range<usize>],
+    source: &'a str,
+    emitted: &mut [bool],
+    out: &mut Vec<Event<'a>>,
+) {
+    if !emitted[i] {
+        emitted[i] = true;
+        out.push(Event::InlineHtml(CowStr::from(escape_html(
+            &source[math[i].clone()],
+        ))));
+    }
+}
+
+/// 文字列を HTML の本文としてエスケープする（`<` → `&lt;` など）。
+///
+/// pulldown-cmark はエスケープ関数を公開していないので、
+/// Text イベント1つを `push_html` に通して、ライブラリと同じエスケープを使う。
+fn escape_html(text: &str) -> String {
+    let mut escaped = String::new();
+    html::push_html(
+        &mut escaped,
+        std::iter::once(Event::Text(CowStr::Borrowed(text))),
+    );
+    escaped
+}
+
+/// 範囲 `outer` が範囲 `inner` を丸ごと含むか。
+fn contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
 /// ソース中の数式の範囲（区切り記号を含むバイト範囲）を、出現順に返す。
 ///
-/// - `source`: Markdown 本文。
-/// - `events`: `source` を `Parser::into_offset_iter` で解析したイベントと、そのソース上の範囲。
-///   コード（インラインコード・コードブロック）の範囲を知るためだけに使う。
-///
-/// コードの中の `$$` や `\(` は数式の区切りとみなさない（コード内の記号で
-/// 数式が始まり、後ろの本文の wikilink まで巻き込むのを防ぐため）。
-/// 閉じていない区切り（`$$` が1つだけ、など）は数式とみなさない。
+/// - コード（インラインコード・コードブロック）の中の `$$` や `\(` は区切りとみなさない
+///   （コード内の記号で数式が始まり、後ろの本文まで巻き込むのを防ぐため）。
+/// - 閉じていない区切り（`$$` が1つだけ、など）は数式とみなさない。
+/// - 段落や強調などの要素の境界をまたぐ範囲は数式とみなさない
+///   （`$$ a` + 空行 + `b $$` のような範囲を置き換えると、段落の開き・閉じが壊れるため）。
 pub fn math_ranges(source: &str, events: &[(Event<'_>, Range<usize>)]) -> Vec<Range<usize>> {
     let code = code_ranges(events);
     let mut ranges = Vec::new();
@@ -53,7 +154,10 @@ pub fn math_ranges(source: &str, events: &[(Event<'_>, Range<usize>)]) -> Vec<Ra
         match find_delimiter(source, body_start, &[close], &code) {
             // 閉じが見つかった: 区切り記号ごと数式の範囲にし、閉じの後ろから続きを探す。
             Some((end, _)) => {
-                ranges.push(start..end + close.len());
+                let range = start..end + close.len();
+                if !crosses_element(&range, events) {
+                    ranges.push(range);
+                }
                 pos = end + close.len();
             }
             // 閉じがない: この開きは数式ではない。開きの直後から続きを探す。
@@ -62,6 +166,20 @@ pub fn math_ranges(source: &str, events: &[(Event<'_>, Range<usize>)]) -> Vec<Ra
     }
 
     ranges
+}
+
+/// 範囲 `math` が、段落・強調・リンクなどの要素の境界をまたぐか。
+///
+/// 要素の範囲（Start イベントの範囲）が、数式を丸ごと含むか・数式に丸ごと含まれるか・
+/// 重ならないか、のどれかなら「またがない」。それ以外（一部だけ重なる）は「またぐ」。
+fn crosses_element(math: &Range<usize>, events: &[(Event<'_>, Range<usize>)]) -> bool {
+    events.iter().any(|(event, range)| {
+        matches!(event, Event::Start(_))
+            && range.start < math.end
+            && math.start < range.end
+            && !contains(range, math)
+            && !contains(math, range)
+    })
 }
 
 /// インラインコード・コードブロックのソース上の範囲（区切りの `` ` `` や ```` ``` ```` を含む）。
@@ -121,7 +239,9 @@ fn find_delimiter(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::render_markdown;
     use pulldown_cmark::{Options, Parser};
+    use std::collections::HashMap;
 
     /// テスト用: ソースを解析して数式の範囲を求め、範囲の中身の文字列で返す。
     fn math_texts(source: &str) -> Vec<&str> {
@@ -133,6 +253,13 @@ mod tests {
             .map(|range| &source[range])
             .collect()
     }
+
+    /// テスト用: Markdown を HTML にする（ノート一覧は空）。
+    fn html(source: &str) -> String {
+        render_markdown(source, &HashMap::new()).html
+    }
+
+    // ---- 数式の範囲（math_ranges） ----
 
     /// `$$...$$` を区切り記号ごと数式とみなす（行をまたいでもよい）
     #[test]
@@ -180,5 +307,67 @@ mod tests {
     #[test]
     fn handles_multibyte_text() {
         assert_eq!(math_texts("素数 \\(p\\) を法とする\n"), ["\\(p\\)"]);
+    }
+
+    /// 段落をまたぐ範囲は数式とみなさない
+    #[test]
+    fn ignores_range_across_paragraphs() {
+        assert!(math_texts("$$ a\n\nb $$\n").is_empty());
+    }
+
+    /// 強調などの要素の境界をまたぐ範囲は数式とみなさない
+    #[test]
+    fn ignores_range_across_inline_element() {
+        assert!(math_texts("$$ **a $$ b**\n").is_empty());
+    }
+
+    // ---- 数式を不透明にする（protect_math） ----
+
+    /// `$$...$$` は書いたとおりの文字列で出す
+    #[test]
+    fn keeps_display_math_as_written() {
+        assert_eq!(html("前 $$x^2$$ 後\n"), "<p>前 $$x^2$$ 後</p>\n");
+    }
+
+    /// 複数行の `$$...$$` も書いたとおりに出す
+    #[test]
+    fn keeps_multiline_display_math_as_written() {
+        assert_eq!(html("$$\na + b\n$$\n"), "<p>$$\na + b\n$$</p>\n");
+    }
+
+    /// `\(...\)` の `\` を消さない（エスケープとして扱わない）
+    #[test]
+    fn keeps_backslashes_of_inline_math() {
+        assert_eq!(
+            html("点 \\(Q = dG\\) と \\(d\\)\n"),
+            "<p>点 \\(Q = dG\\) と \\(d\\)</p>\n"
+        );
+    }
+
+    /// 数式の中の Markdown 記法（強調）を解釈しない
+    #[test]
+    fn does_not_interpret_markup_inside_math() {
+        assert_eq!(html("$$a*b*c$$\n"), "<p>$$a*b*c$$</p>\n");
+    }
+
+    /// 数式の中の HTML の特殊文字はエスケープする
+    #[test]
+    fn escapes_special_chars_inside_math() {
+        assert_eq!(html("\\(a < b\\)\n"), "<p>\\(a &lt; b\\)</p>\n");
+    }
+
+    /// コードの中の数式の区切りには触れない
+    #[test]
+    fn does_not_touch_math_delimiters_in_code() {
+        assert_eq!(
+            html("`\\(x\\)` と `$$`\n"),
+            "<p><code>\\(x\\)</code> と <code>$$</code></p>\n"
+        );
+    }
+
+    /// 段落をまたぐ `$$` は数式にせず、段落の構造を壊さない
+    #[test]
+    fn keeps_paragraphs_when_range_crosses_them() {
+        assert_eq!(html("$$ a\n\nb $$\n"), "<p>$$ a</p>\n<p>b $$</p>\n");
     }
 }
