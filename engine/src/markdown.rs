@@ -1,15 +1,17 @@
 //! Markdown 本文を HTML に変換する（パイプラインの pass2）。
 //!
 //! `events` と `push_html` の間に、独自記法の変換層を差し込む。
-//! - step3: `[[wikilink]]`（`wikilink.rs`）。数式（`math.rs` で範囲を求める）の中は変換しない
-//! - step4 以降: `#tag` / mermaid / 数式
+//! - 数式を不透明にする（`math.rs`）。後ろの層が数式の中を変換しないようにするため、最初に行う
+//! - step3: `[[wikilink]]`（`wikilink.rs`）
+//! - step4: `#tag`（`tag.rs`）
+//! - step8: mermaid / 数式の描画 / URL 自動リンク
 
 use std::collections::HashMap;
-use std::ops::Range;
 
 use pulldown_cmark::{Event, Options, Parser, TextMergeStream, html};
 
-use crate::math::math_ranges;
+use crate::math::protect_math;
+use crate::tag::resolve_tags;
 use crate::wikilink::{WikiLinks, resolve_wikilinks};
 
 /// 1つのノートを HTML にした結果。
@@ -21,6 +23,18 @@ pub struct Rendered {
     pub links: Vec<String>,
     /// 存在しないノートへのリンク先（出現順。重複を含む）。警告の表示に使う。
     pub broken_links: Vec<String>,
+    /// タグ（正規化した名前。出現順。重複を含む）。step5 のタグページで使う。
+    pub tags: Vec<String>,
+}
+
+/// 変換層を通した結果（イベント列と、途中で見つかったもの）。
+struct Converted<'a> {
+    /// `push_html` に渡すイベント列。
+    events: Vec<Event<'a>>,
+    /// 見つかった wikilink。
+    wikilinks: WikiLinks,
+    /// 見つかったタグ。
+    tags: Vec<String>,
 }
 
 /// 有効にする Markdown 拡張。
@@ -41,24 +55,27 @@ fn options() -> Options {
 /// Markdown を解析し、独自記法を変換したイベント列を返す。
 ///
 /// 1. パーサのイベントを、ソース上の位置（バイト範囲）付きで受け取る
-/// 2. 位置を使って数式の範囲を求め（`math.rs`）、wikilink を変換する（`wikilink.rs`）。
-///    数式の中の wikilink は、元の文字列のまま Text に戻す
-/// 3. 隣り合う Text イベントを結合する。pulldown-cmark は `[` や `]` のたびに Text を
-///    細切れにする（例: `[b] と [c]` → `[` `b` `]` ` と ` ...）。
-///    step4 で `#tag` を1つの文字列の中から探せるよう、ここで結合しておく
-///
-/// 位置情報は結合すると失われるので、位置が要る変換（wikilink）は結合の前に行う。
-fn events<'a>(source: &'a str, titles: &HashMap<String, String>) -> (Vec<Event<'a>>, WikiLinks) {
-    let parsed: Vec<(Event<'a>, Range<usize>)> = Parser::new_ext(source, options())
+/// 2. 数式の部分を、元の文字列を持つ1つのイベントに置き換える（`math.rs`）。
+///    位置が要るのはここだけ（数式の範囲はソース文字列から求める）
+/// 3. wikilink をリンクにする（`wikilink.rs`）
+/// 4. 隣り合う Text イベントを結合する。pulldown-cmark は `[` や `]` のたびに Text を
+///    細切れにする（例: `[b] と [c]` → `[` `b` `]` ` と ` ...）ので、
+///    `#tag` を1つの文字列の中から探せるようにする
+/// 5. `#tag` をタグページへのリンクにする（`tag.rs`）
+fn convert<'a>(source: &'a str, titles: &HashMap<String, String>) -> Converted<'a> {
+    let parsed: Vec<_> = Parser::new_ext(source, options())
         .into_offset_iter()
         .collect();
-    let math = math_ranges(source, &parsed);
+    let protected = protect_math(parsed, source);
+    let (linked, wikilinks) = resolve_wikilinks(protected, titles);
+    let merged = TextMergeStream::new(linked.into_iter());
+    let (events, tags) = resolve_tags(merged);
 
-    let (resolved, wikilinks) = resolve_wikilinks(parsed, source, &math, titles);
-    (
-        TextMergeStream::new(resolved.into_iter()).collect(),
+    Converted {
+        events,
         wikilinks,
-    )
+        tags,
+    }
 }
 
 /// Markdown 文字列を HTML 文字列に変換する。
@@ -68,15 +85,16 @@ fn events<'a>(source: &'a str, titles: &HashMap<String, String>) -> (Vec<Event<'
 ///
 /// I/O を含まない純粋関数。存在しないリンク先の警告も表示せず、`broken_links` で返す。
 pub fn render_markdown(source: &str, titles: &HashMap<String, String>) -> Rendered {
-    let (events, wikilinks) = events(source, titles);
+    let converted = convert(source, titles);
 
     let mut html_out = String::new();
-    html::push_html(&mut html_out, events.into_iter());
+    html::push_html(&mut html_out, converted.events.into_iter());
 
     Rendered {
         html: html_out,
-        links: wikilinks.links,
-        broken_links: wikilinks.broken,
+        links: converted.wikilinks.links,
+        broken_links: converted.wikilinks.broken,
+        tags: converted.tags,
     }
 }
 
@@ -91,8 +109,8 @@ mod tests {
 
     /// イベント列から Text の中身だけを取り出す（Text 結合のテスト用）。
     fn texts(source: &str) -> Vec<String> {
-        events(source, &HashMap::new())
-            .0
+        convert(source, &HashMap::new())
+            .events
             .into_iter()
             .filter_map(|event| match event {
                 Event::Text(text) => Some(text.into_string()),
