@@ -13,8 +13,12 @@
 //! - リンク先のノートが存在するか確かめる
 //! - 存在すれば URL を `foo.html` に付け替える。存在しなければクリックできない `<span>` にする
 //! - ラベルがない `[[foo]]` は、表示テキストをノートのタイトルに差し替える
+//!
+//! ただし数式（`$$...$$` / `\(...\)`）の中の `[[...]]` は変換せず、元の文字列のまま残す
+//! （AGENTS.md の仕様。数式の範囲は `math.rs` が求める）。
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use pulldown_cmark::{CowStr, Event, LinkType, Tag, TagEnd};
 
@@ -43,25 +47,44 @@ enum State {
         /// 表示テキストをタイトルに差し替えたので、元の表示テキストを捨てる。
         skip_label: bool,
     },
+    /// 数式の中の wikilink の中。Start で元の文字列を出したので、End までの中身はすべて捨てる。
+    InMath,
 }
 
 /// イベント列の中の wikilink を、ノートへのリンクに書き換える。
 ///
+/// - `events`: イベントと、そのソース上の範囲（`Parser::into_offset_iter` の出力）。
+/// - `source`: 解析した Markdown 本文。数式の中の wikilink を元の文字列に戻すのに使う。
+/// - `math`: 数式の範囲（`math::math_ranges` の出力）。
 /// - `titles`: 全ノートの slug → タイトル（pass1 で作る）。
 /// - 戻り値: 書き換えたイベント列と、見つかった wikilink の一覧。
 ///
 /// 通常の Markdown リンク（`[text](url)`）や、コード内の `[[...]]` には触れない
 /// （コード内はパーサが `Code` / コードブロックとして扱うので、そもそも Link にならない）。
 pub fn resolve_wikilinks<'a>(
-    events: impl IntoIterator<Item = Event<'a>>,
+    events: impl IntoIterator<Item = (Event<'a>, Range<usize>)>,
+    source: &'a str,
+    math: &[Range<usize>],
     titles: &HashMap<String, String>,
 ) -> (Vec<Event<'a>>, WikiLinks) {
     let mut out = Vec::new();
     let mut found = WikiLinks::default();
     let mut state = State::Outside;
 
-    for event in events {
+    for (event, range) in events {
         match (&state, event) {
+            // ---- 数式の中の wikilink: 変換せず、元の文字列（`[[...]]`）を Text にする ----
+            (
+                State::Outside,
+                Event::Start(Tag::Link {
+                    link_type: LinkType::WikiLink { .. },
+                    ..
+                }),
+            ) if is_inside(&range, math) => {
+                out.push(Event::Text(CowStr::Borrowed(&source[range])));
+                state = State::InMath;
+            }
+
             // ---- wikilink の始まり ----
             (
                 State::Outside,
@@ -104,6 +127,13 @@ pub fn resolve_wikilinks<'a>(
                 }
             }
 
+            // ---- 数式の中の wikilink の終わり: 中身は Start で出したので何も出さない ----
+            // wikilink の中にリンクは入れ子にならないので、最初の End(Link) が対応する End。
+            (State::InMath, Event::End(TagEnd::Link)) => state = State::Outside,
+
+            // ---- 数式の中の wikilink の中身（ラベルの Text や強調など）は捨てる ----
+            (State::InMath, _) => {}
+
             // ---- wikilink の終わり ----
             (State::Inside { broken, .. }, Event::End(TagEnd::Link)) => {
                 out.push(if *broken {
@@ -128,6 +158,12 @@ pub fn resolve_wikilinks<'a>(
     }
 
     (out, found)
+}
+
+/// `range`（wikilink のソース上の範囲）が、どれかの数式の範囲に含まれるか。
+fn is_inside(range: &Range<usize>, math: &[Range<usize>]) -> bool {
+    math.iter()
+        .any(|m| m.start <= range.start && range.end <= m.end)
 }
 
 /// wikilink のリンク先（`dest_url`）から slug を取り出す。
@@ -265,6 +301,60 @@ mod tests {
         assert_eq!(
             html("[公式](https://example.com)\n"),
             "<p><a href=\"https://example.com\">公式</a></p>\n"
+        );
+    }
+
+    // ---- 数式の中は変換しない（AGENTS.md の仕様） ----
+
+    /// 独立した行の `$$` で囲んだディスプレイ数式の中は変換しない
+    #[test]
+    fn does_not_convert_inside_display_math_block() {
+        assert_eq!(html("$$\n[[moc]]\n$$\n"), "<p>$$\n[[moc]]\n$$</p>\n");
+    }
+
+    /// 1行の `$$ ... $$` の中も変換しない（ラベル付き・強調入りでも元の文字列のまま）
+    #[test]
+    fn does_not_convert_inside_inline_display_math() {
+        assert_eq!(
+            html("$$ [[moc|**太字**]] $$\n"),
+            "<p>$$ [[moc|**太字**]] $$</p>\n"
+        );
+    }
+
+    /// `\(...\)` のインライン数式の中も変換しない
+    /// （`\(` の `\` が消えるのは CommonMark のエスケープによるもの。step8 で扱う）
+    #[test]
+    fn does_not_convert_inside_inline_math() {
+        assert_eq!(html("\\([[moc]]\\)\n"), "<p>([[moc]])</p>\n");
+    }
+
+    /// 数式の外の wikilink は、同じ行に数式があっても変換する
+    #[test]
+    fn converts_wikilink_next_to_math() {
+        assert_eq!(
+            html("\\(x\\) と [[moc]]\n"),
+            "<p>(x) と <a href=\"moc.html\">MOC</a></p>\n"
+        );
+    }
+
+    /// コード内の `$$` は数式の区切りにならないので、後ろの wikilink は変換する
+    #[test]
+    fn converts_wikilink_after_dollars_in_code() {
+        assert_eq!(
+            html("`$$` [[moc]] `$$`\n"),
+            "<p><code>$$</code> <a href=\"moc.html\">MOC</a> <code>$$</code></p>\n"
+        );
+    }
+
+    /// 数式の中の wikilink は、リンク・存在しないリンクのどちらにも記録しない
+    #[test]
+    fn does_not_record_wikilinks_inside_math() {
+        let rendered = render_markdown("$$ [[moc]] [[nope]] $$ と \\([[amp]]\\)\n", &titles());
+        assert!(rendered.links.is_empty(), "{:?}", rendered.links);
+        assert!(
+            rendered.broken_links.is_empty(),
+            "{:?}",
+            rendered.broken_links
         );
     }
 

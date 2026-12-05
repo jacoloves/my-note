@@ -1,14 +1,16 @@
 //! Markdown 本文を HTML に変換する（パイプラインの pass2）。
 //!
 //! `events` と `push_html` の間に、独自記法の変換層を差し込む。
-//! - step3: `[[wikilink]]`（`wikilink.rs`）
+//! - step3: `[[wikilink]]`（`wikilink.rs`）。数式（`math.rs` で範囲を求める）の中は変換しない
 //! - step4 以降: `#tag` / mermaid / 数式
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use pulldown_cmark::{Event, Options, Parser, TextMergeStream, html};
 
-use crate::wikilink::resolve_wikilinks;
+use crate::math::math_ranges;
+use crate::wikilink::{WikiLinks, resolve_wikilinks};
 
 /// 1つのノートを HTML にした結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,13 +38,27 @@ fn options() -> Options {
     options
 }
 
-/// Markdown を解析し、隣り合う Text イベントを結合したイベント列を返す。
+/// Markdown を解析し、独自記法を変換したイベント列を返す。
 ///
-/// pulldown-cmark は `[` や `]` のたびに Text を細切れにする
-/// （例: `[b] と [c]` → `[` `b` `]` ` と ` ...）。
-/// step4 で `#tag` を1つの文字列の中から探せるよう、ここで結合しておく。
-fn events(source: &str) -> impl Iterator<Item = Event<'_>> {
-    TextMergeStream::new(Parser::new_ext(source, options()))
+/// 1. パーサのイベントを、ソース上の位置（バイト範囲）付きで受け取る
+/// 2. 位置を使って数式の範囲を求め（`math.rs`）、wikilink を変換する（`wikilink.rs`）。
+///    数式の中の wikilink は、元の文字列のまま Text に戻す
+/// 3. 隣り合う Text イベントを結合する。pulldown-cmark は `[` や `]` のたびに Text を
+///    細切れにする（例: `[b] と [c]` → `[` `b` `]` ` と ` ...）。
+///    step4 で `#tag` を1つの文字列の中から探せるよう、ここで結合しておく
+///
+/// 位置情報は結合すると失われるので、位置が要る変換（wikilink）は結合の前に行う。
+fn events<'a>(source: &'a str, titles: &HashMap<String, String>) -> (Vec<Event<'a>>, WikiLinks) {
+    let parsed: Vec<(Event<'a>, Range<usize>)> = Parser::new_ext(source, options())
+        .into_offset_iter()
+        .collect();
+    let math = math_ranges(source, &parsed);
+
+    let (resolved, wikilinks) = resolve_wikilinks(parsed, source, &math, titles);
+    (
+        TextMergeStream::new(resolved.into_iter()).collect(),
+        wikilinks,
+    )
 }
 
 /// Markdown 文字列を HTML 文字列に変換する。
@@ -52,7 +68,7 @@ fn events(source: &str) -> impl Iterator<Item = Event<'_>> {
 ///
 /// I/O を含まない純粋関数。存在しないリンク先の警告も表示せず、`broken_links` で返す。
 pub fn render_markdown(source: &str, titles: &HashMap<String, String>) -> Rendered {
-    let (events, wikilinks) = resolve_wikilinks(events(source), titles);
+    let (events, wikilinks) = events(source, titles);
 
     let mut html_out = String::new();
     html::push_html(&mut html_out, events.into_iter());
@@ -75,7 +91,9 @@ mod tests {
 
     /// イベント列から Text の中身だけを取り出す（Text 結合のテスト用）。
     fn texts(source: &str) -> Vec<String> {
-        events(source)
+        events(source, &HashMap::new())
+            .0
+            .into_iter()
             .filter_map(|event| match event {
                 Event::Text(text) => Some(text.into_string()),
                 _ => None,

@@ -987,6 +987,489 @@ gh pr create --base master --title "engine: step3 [[wikilink]] をノートへ�
 
 ---
 
+## 手順8: レビュー指摘への対応（数式の中の wikilink を変換しない）
+
+PR #3 のレビューで「`$$...$$` / `\(...\)` の中の `[[...]]` までリンクになる（AGENTS.md の『数式内の `[[...]]` は解釈しない』に反する）」と指摘された。
+
+### 調べたこと（pulldown-cmark 0.13.6）
+
+| 入力 | 今の挙動 | `ENABLE_MATH` を有効にした場合 |
+|---|---|---|
+| `$$\n[[moc]]\n$$` | Link になる | `DisplayMath` になり守られる |
+| `$$ [[moc]] $$` | Link になる | `DisplayMath` になり守られる |
+| `\([[moc]]\)` | Link になる（`\(` はエスケープで `(` になる） | 変わらない（`\(...\)` は未対応） |
+| `a $x$ と $5` | そのまま Text | `$x$` が `InlineMath` になる（AGENTS.md にない記法） |
+
+`into_offset_iter()` で取れるイベントのソース上の範囲:
+
+- wikilink の `Start(Link)` の範囲は `[[...]]` 全体（`5..18 "[[moc|**b**]]"`）
+- `Code` の範囲はバッククォートを含む。`Start(CodeBlock)` の範囲はフェンスを含むブロック全体
+
+### 決めたこと
+
+| 案 | `$$` | `\(...\)` | 出力の変化 | 採否 |
+|---|---|---|---|---|
+| **A. ソース上の位置で数式の範囲を除外** | ✅ | ✅ | なし | **採用** |
+| B. `ENABLE_MATH` を有効にする | ✅ | ❌ | `<span class="math …">` に変わる（step8 の先取り） | 不採用 |
+| C. step8 まで既知の問題として残す | ❌ | ❌ | なし | 不採用 |
+
+```mermaid
+flowchart LR
+  S[source] --> P["Parser<br/>into_offset_iter"]
+  P -->|"(Event, Range)"| M["math_ranges<br/>(math.rs)"]
+  M -->|数式の範囲| W
+  P -->|"(Event, Range)"| W["resolve_wikilinks<br/>数式内は元の文字列に戻す"]
+  W --> T[TextMergeStream] --> H[push_html]
+```
+
+- 数式の範囲は**ソース文字列**を走査して求める（`\(` はイベント上では `(` になっていて区別できないため）。
+- コード（インラインコード・コードブロック）の範囲の中の区切りは無視する。コード内の `$$` で数式が始まり、後ろの本文の wikilink を巻き込まないようにするため。
+- 位置情報は `TextMergeStream` で結合すると失われるので、**wikilink の変換を結合の前に移した**。
+- 全 21 ノートの HTML 出力が変更前と完全に一致することを確認した（数式の中に `[[` を書いたノートはまだない）。
+
+### `engine/src/math.rs`（新規作成）
+
+```rust
+//! 数式（`$$...$$` / `\(...\)`）がソースのどこにあるかを調べる。
+//!
+//! AGENTS.md の仕様では、数式の中の `[[...]]` や `#tag` は解釈しない。
+//! ところが pulldown-cmark は（`ENABLE_MATH` を有効にしない限り）数式を知らないので、
+//! `$$ [[moc]] $$` の `[[moc]]` も wikilink として Link イベントにしてしまう。
+//! また `\(` は CommonMark のエスケープとして扱われ、イベント上では `(` になってしまう。
+//!
+//! そこでイベントではなく**ソース文字列**を走査して、数式の範囲（バイト位置）を求める。
+//! wikilink の変換層は、Link イベントのソース上の位置がこの範囲内にあれば変換しない。
+//!
+//! `ENABLE_MATH` を使わない理由:
+//! - `\(...\)` に対応していない（`$...$` / `$$...$$` のみ）
+//! - AGENTS.md にない `$x$`（インライン数式）まで有効になってしまう
+//! - HTML の出力が `<span class="math ...">` に変わり、step8（KaTeX）の設計を先取りしてしまう
+
+use std::ops::Range;
+
+use pulldown_cmark::{Event, Tag};
+
+/// ディスプレイ数式の区切り（開き・閉じとも同じ）。
+const DISPLAY_DELIM: &str = "$$";
+/// インライン数式の開き。
+const INLINE_OPEN: &str = "\\(";
+/// インライン数式の閉じ。
+const INLINE_CLOSE: &str = "\\)";
+
+/// ソース中の数式の範囲（区切り記号を含むバイト範囲）を、出現順に返す。
+///
+/// - `source`: Markdown 本文。
+/// - `events`: `source` を `Parser::into_offset_iter` で解析したイベントと、そのソース上の範囲。
+///   コード（インラインコード・コードブロック）の範囲を知るためだけに使う。
+///
+/// コードの中の `$$` や `\(` は数式の区切りとみなさない（コード内の記号で
+/// 数式が始まり、後ろの本文の wikilink まで巻き込むのを防ぐため）。
+/// 閉じていない区切り（`$$` が1つだけ、など）は数式とみなさない。
+pub fn math_ranges(source: &str, events: &[(Event<'_>, Range<usize>)]) -> Vec<Range<usize>> {
+    let code = code_ranges(events);
+    let mut ranges = Vec::new();
+    let mut pos = 0;
+
+    // 開きの区切りを探し、対応する閉じの区切りを探す、を繰り返す。
+    while let Some((start, open)) =
+        find_delimiter(source, pos, &[DISPLAY_DELIM, INLINE_OPEN], &code)
+    {
+        // `$$` は `$$` で、`\(` は `\)` で閉じる。
+        let close = if open == DISPLAY_DELIM {
+            DISPLAY_DELIM
+        } else {
+            INLINE_CLOSE
+        };
+        let body_start = start + open.len();
+
+        match find_delimiter(source, body_start, &[close], &code) {
+            // 閉じが見つかった: 区切り記号ごと数式の範囲にし、閉じの後ろから続きを探す。
+            Some((end, _)) => {
+                ranges.push(start..end + close.len());
+                pos = end + close.len();
+            }
+            // 閉じがない: この開きは数式ではない。開きの直後から続きを探す。
+            None => pos = body_start,
+        }
+    }
+
+    ranges
+}
+
+/// インラインコード・コードブロックのソース上の範囲（区切りの `` ` `` や ```` ``` ```` を含む）。
+fn code_ranges(events: &[(Event<'_>, Range<usize>)]) -> Vec<Range<usize>> {
+    events
+        .iter()
+        .filter_map(|(event, range)| match event {
+            // インラインコード（`` `...` ``）。範囲はバッククォートを含む。
+            Event::Code(_) => Some(range.clone()),
+            // コードブロックは Start の範囲がブロック全体（フェンスを含む）になる。
+            Event::Start(Tag::CodeBlock(_)) => Some(range.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `from` 以降で、`delimiters` のどれかが最初に現れる位置と、その区切りを返す。
+///
+/// - コードの範囲の中は飛ばす。
+/// - `\\`（バックスラッシュ自体のエスケープ）は2文字まとめて飛ばす。
+///   `\\(` の `\(` を数式の開きと誤認しないため。
+///
+/// 位置はバイト単位。区切りはすべて ASCII で、UTF-8 では ASCII のバイトが
+/// マルチバイト文字の途中に現れることはないので、バイト単位で比較しても誤認しない。
+fn find_delimiter(
+    source: &str,
+    from: usize,
+    delimiters: &[&'static str],
+    code: &[Range<usize>],
+) -> Option<(usize, &'static str)> {
+    let bytes = source.as_bytes();
+    let mut i = from;
+
+    while i < bytes.len() {
+        // コードの中: コードの終わりまで飛ばす。
+        if let Some(c) = code.iter().find(|c| c.contains(&i)) {
+            i = c.end;
+            continue;
+        }
+        // `\\`: エスケープされたバックスラッシュ。区切りの一部ではない。
+        if bytes[i..].starts_with(b"\\\\") {
+            i += 2;
+            continue;
+        }
+        if let Some(delimiter) = delimiters
+            .iter()
+            .find(|d| bytes[i..].starts_with(d.as_bytes()))
+        {
+            return Some((i, delimiter));
+        }
+        i += 1;
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulldown_cmark::{Options, Parser};
+
+    /// テスト用: ソースを解析して数式の範囲を求め、範囲の中身の文字列で返す。
+    fn math_texts(source: &str) -> Vec<&str> {
+        let events: Vec<_> = Parser::new_ext(source, Options::empty())
+            .into_offset_iter()
+            .collect();
+        math_ranges(source, &events)
+            .into_iter()
+            .map(|range| &source[range])
+            .collect()
+    }
+
+    /// `$$...$$` を区切り記号ごと数式とみなす（行をまたいでもよい）
+    #[test]
+    fn finds_display_math() {
+        assert_eq!(
+            math_texts("前 $$x^2$$ 後\n\n$$\na + b\n$$\n"),
+            ["$$x^2$$", "$$\na + b\n$$"]
+        );
+    }
+
+    /// `\(...\)` を区切り記号ごと数式とみなす
+    #[test]
+    fn finds_inline_math() {
+        assert_eq!(
+            math_texts("点 \\(Q = dG\\) と \\(d\\)\n"),
+            ["\\(Q = dG\\)", "\\(d\\)"]
+        );
+    }
+
+    /// 閉じていない区切りは数式とみなさない
+    #[test]
+    fn ignores_unclosed_delimiters() {
+        assert!(math_texts("$$ だけ と \\( だけ\n").is_empty());
+    }
+
+    /// インラインコード・コードブロックの中の区切りは無視する
+    #[test]
+    fn ignores_delimiters_inside_code() {
+        assert!(math_texts("`$$` と `\\(`\n\n```\n$$\n```\n\n本文 $ だけ\n").is_empty());
+    }
+
+    /// コード内の `$$` と本文の `$$` を組み合わせない
+    #[test]
+    fn does_not_pair_code_delimiter_with_text_delimiter() {
+        assert_eq!(math_texts("`$$` と $$a$$\n"), ["$$a$$"]);
+    }
+
+    /// `\\(`（バックスラッシュ自体のエスケープ）の後の `(` は数式の開きではない
+    #[test]
+    fn ignores_escaped_backslash() {
+        assert!(math_texts("\\\\(a\\)\n").is_empty());
+    }
+
+    /// 日本語（マルチバイト文字）の中でも位置がずれない
+    #[test]
+    fn handles_multibyte_text() {
+        assert_eq!(math_texts("素数 \\(p\\) を法とする\n"), ["\\(p\\)"]);
+    }
+}
+```
+
+### `engine/src/lib.rs` / `markdown.rs` / `wikilink.rs` の変更（差分）
+
+```diff
+diff --git a/engine/src/lib.rs b/engine/src/lib.rs
+index 619e2cd..df0bf32 100644
+--- a/engine/src/lib.rs
++++ b/engine/src/lib.rs
+@@ -5,5 +5,6 @@
+ 
+ pub mod error;
+ pub mod markdown;
++pub mod math;
+ pub mod note;
+ pub mod wikilink;
+diff --git a/engine/src/markdown.rs b/engine/src/markdown.rs
+index e942b0b..d0195c8 100644
+--- a/engine/src/markdown.rs
++++ b/engine/src/markdown.rs
+@@ -1,14 +1,16 @@
+ //! Markdown 本文を HTML に変換する（パイプラインの pass2）。
+ //!
+ //! `events` と `push_html` の間に、独自記法の変換層を差し込む。
+-//! - step3: `[[wikilink]]`（`wikilink.rs`）
++//! - step3: `[[wikilink]]`（`wikilink.rs`）。数式（`math.rs` で範囲を求める）の中は変換しない
+ //! - step4 以降: `#tag` / mermaid / 数式
+ 
+ use std::collections::HashMap;
++use std::ops::Range;
+ 
+ use pulldown_cmark::{Event, Options, Parser, TextMergeStream, html};
+ 
+-use crate::wikilink::resolve_wikilinks;
++use crate::math::math_ranges;
++use crate::wikilink::{WikiLinks, resolve_wikilinks};
+ 
+ /// 1つのノートを HTML にした結果。
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -36,13 +38,27 @@ fn options() -> Options {
+     options
+ }
+ 
+-/// Markdown を解析し、隣り合う Text イベントを結合したイベント列を返す。
++/// Markdown を解析し、独自記法を変換したイベント列を返す。
+ ///
+-/// pulldown-cmark は `[` や `]` のたびに Text を細切れにする
+-/// （例: `[b] と [c]` → `[` `b` `]` ` と ` ...）。
+-/// step4 で `#tag` を1つの文字列の中から探せるよう、ここで結合しておく。
+-fn events(source: &str) -> impl Iterator<Item = Event<'_>> {
+-    TextMergeStream::new(Parser::new_ext(source, options()))
++/// 1. パーサのイベントを、ソース上の位置（バイト範囲）付きで受け取る
++/// 2. 位置を使って数式の範囲を求め（`math.rs`）、wikilink を変換する（`wikilink.rs`）。
++///    数式の中の wikilink は、元の文字列のまま Text に戻す
++/// 3. 隣り合う Text イベントを結合する。pulldown-cmark は `[` や `]` のたびに Text を
++///    細切れにする（例: `[b] と [c]` → `[` `b` `]` ` と ` ...）。
++///    step4 で `#tag` を1つの文字列の中から探せるよう、ここで結合しておく
++///
++/// 位置情報は結合すると失われるので、位置が要る変換（wikilink）は結合の前に行う。
++fn events<'a>(source: &'a str, titles: &HashMap<String, String>) -> (Vec<Event<'a>>, WikiLinks) {
++    let parsed: Vec<(Event<'a>, Range<usize>)> = Parser::new_ext(source, options())
++        .into_offset_iter()
++        .collect();
++    let math = math_ranges(source, &parsed);
++
++    let (resolved, wikilinks) = resolve_wikilinks(parsed, source, &math, titles);
++    (
++        TextMergeStream::new(resolved.into_iter()).collect(),
++        wikilinks,
++    )
+ }
+ 
+ /// Markdown 文字列を HTML 文字列に変換する。
+@@ -52,7 +68,7 @@ fn events(source: &str) -> impl Iterator<Item = Event<'_>> {
+ ///
+ /// I/O を含まない純粋関数。存在しないリンク先の警告も表示せず、`broken_links` で返す。
+ pub fn render_markdown(source: &str, titles: &HashMap<String, String>) -> Rendered {
+-    let (events, wikilinks) = resolve_wikilinks(events(source), titles);
++    let (events, wikilinks) = events(source, titles);
+ 
+     let mut html_out = String::new();
+     html::push_html(&mut html_out, events.into_iter());
+@@ -75,7 +91,9 @@ mod tests {
+ 
+     /// イベント列から Text の中身だけを取り出す（Text 結合のテスト用）。
+     fn texts(source: &str) -> Vec<String> {
+-        events(source)
++        events(source, &HashMap::new())
++            .0
++            .into_iter()
+             .filter_map(|event| match event {
+                 Event::Text(text) => Some(text.into_string()),
+                 _ => None,
+diff --git a/engine/src/wikilink.rs b/engine/src/wikilink.rs
+index d74ed15..1ad864d 100644
+--- a/engine/src/wikilink.rs
++++ b/engine/src/wikilink.rs
+@@ -13,8 +13,12 @@
+ //! - リンク先のノートが存在するか確かめる
+ //! - 存在すれば URL を `foo.html` に付け替える。存在しなければクリックできない `<span>` にする
+ //! - ラベルがない `[[foo]]` は、表示テキストをノートのタイトルに差し替える
++//!
++//! ただし数式（`$$...$$` / `\(...\)`）の中の `[[...]]` は変換せず、元の文字列のまま残す
++//! （AGENTS.md の仕様。数式の範囲は `math.rs` が求める）。
+ 
+ use std::collections::HashMap;
++use std::ops::Range;
+ 
+ use pulldown_cmark::{CowStr, Event, LinkType, Tag, TagEnd};
+ 
+@@ -43,25 +47,44 @@ enum State {
+         /// 表示テキストをタイトルに差し替えたので、元の表示テキストを捨てる。
+         skip_label: bool,
+     },
++    /// 数式の中の wikilink の中。Start で元の文字列を出したので、End までの中身はすべて捨てる。
++    InMath,
+ }
+ 
+ /// イベント列の中の wikilink を、ノートへのリンクに書き換える。
+ ///
++/// - `events`: イベントと、そのソース上の範囲（`Parser::into_offset_iter` の出力）。
++/// - `source`: 解析した Markdown 本文。数式の中の wikilink を元の文字列に戻すのに使う。
++/// - `math`: 数式の範囲（`math::math_ranges` の出力）。
+ /// - `titles`: 全ノートの slug → タイトル（pass1 で作る）。
+ /// - 戻り値: 書き換えたイベント列と、見つかった wikilink の一覧。
+ ///
+ /// 通常の Markdown リンク（`[text](url)`）や、コード内の `[[...]]` には触れない
+ /// （コード内はパーサが `Code` / コードブロックとして扱うので、そもそも Link にならない）。
+ pub fn resolve_wikilinks<'a>(
+-    events: impl IntoIterator<Item = Event<'a>>,
++    events: impl IntoIterator<Item = (Event<'a>, Range<usize>)>,
++    source: &'a str,
++    math: &[Range<usize>],
+     titles: &HashMap<String, String>,
+ ) -> (Vec<Event<'a>>, WikiLinks) {
+     let mut out = Vec::new();
+     let mut found = WikiLinks::default();
+     let mut state = State::Outside;
+ 
+-    for event in events {
++    for (event, range) in events {
+         match (&state, event) {
++            // ---- 数式の中の wikilink: 変換せず、元の文字列（`[[...]]`）を Text にする ----
++            (
++                State::Outside,
++                Event::Start(Tag::Link {
++                    link_type: LinkType::WikiLink { .. },
++                    ..
++                }),
++            ) if is_inside(&range, math) => {
++                out.push(Event::Text(CowStr::Borrowed(&source[range])));
++                state = State::InMath;
++            }
++
+             // ---- wikilink の始まり ----
+             (
+                 State::Outside,
+@@ -104,6 +127,13 @@ pub fn resolve_wikilinks<'a>(
+                 }
+             }
+ 
++            // ---- 数式の中の wikilink の終わり: 中身は Start で出したので何も出さない ----
++            // wikilink の中にリンクは入れ子にならないので、最初の End(Link) が対応する End。
++            (State::InMath, Event::End(TagEnd::Link)) => state = State::Outside,
++
++            // ---- 数式の中の wikilink の中身（ラベルの Text や強調など）は捨てる ----
++            (State::InMath, _) => {}
++
+             // ---- wikilink の終わり ----
+             (State::Inside { broken, .. }, Event::End(TagEnd::Link)) => {
+                 out.push(if *broken {
+@@ -130,6 +160,12 @@ pub fn resolve_wikilinks<'a>(
+     (out, found)
+ }
+ 
++/// `range`（wikilink のソース上の範囲）が、どれかの数式の範囲に含まれるか。
++fn is_inside(range: &Range<usize>, math: &[Range<usize>]) -> bool {
++    math.iter()
++        .any(|m| m.start <= range.start && range.end <= m.end)
++}
++
+ /// wikilink のリンク先（`dest_url`）から slug を取り出す。
+ ///
+ /// テーブルのセル内では `|` がセルの区切りになるため、`[[slug\|ラベル]]` と書く。
+@@ -268,6 +304,60 @@ mod tests {
+         );
+     }
+ 
++    // ---- 数式の中は変換しない（AGENTS.md の仕様） ----
++
++    /// 独立した行の `$$` で囲んだディスプレイ数式の中は変換しない
++    #[test]
++    fn does_not_convert_inside_display_math_block() {
++        assert_eq!(html("$$\n[[moc]]\n$$\n"), "<p>$$\n[[moc]]\n$$</p>\n");
++    }
++
++    /// 1行の `$$ ... $$` の中も変換しない（ラベル付き・強調入りでも元の文字列のまま）
++    #[test]
++    fn does_not_convert_inside_inline_display_math() {
++        assert_eq!(
++            html("$$ [[moc|**太字**]] $$\n"),
++            "<p>$$ [[moc|**太字**]] $$</p>\n"
++        );
++    }
++
++    /// `\(...\)` のインライン数式の中も変換しない
++    /// （`\(` の `\` が消えるのは CommonMark のエスケープによるもの。step8 で扱う）
++    #[test]
++    fn does_not_convert_inside_inline_math() {
++        assert_eq!(html("\\([[moc]]\\)\n"), "<p>([[moc]])</p>\n");
++    }
++
++    /// 数式の外の wikilink は、同じ行に数式があっても変換する
++    #[test]
++    fn converts_wikilink_next_to_math() {
++        assert_eq!(
++            html("\\(x\\) と [[moc]]\n"),
++            "<p>(x) と <a href=\"moc.html\">MOC</a></p>\n"
++        );
++    }
++
++    /// コード内の `$$` は数式の区切りにならないので、後ろの wikilink は変換する
++    #[test]
++    fn converts_wikilink_after_dollars_in_code() {
++        assert_eq!(
++            html("`$$` [[moc]] `$$`\n"),
++            "<p><code>$$</code> <a href=\"moc.html\">MOC</a> <code>$$</code></p>\n"
++        );
++    }
++
++    /// 数式の中の wikilink は、リンク・存在しないリンクのどちらにも記録しない
++    #[test]
++    fn does_not_record_wikilinks_inside_math() {
++        let rendered = render_markdown("$$ [[moc]] [[nope]] $$ と \\([[amp]]\\)\n", &titles());
++        assert!(rendered.links.is_empty(), "{:?}", rendered.links);
++        assert!(
++            rendered.broken_links.is_empty(),
++            "{:?}",
++            rendered.broken_links
++        );
++    }
++
+     // ---- 見つかった wikilink の一覧 ----
+ 
+     /// リンク先を出現順に記録し、存在しないものは broken に分ける
+```
+
+```sh
+cd engine
+cargo fmt
+cargo clippy --all-targets -- -D warnings   # 警告なし
+cargo test                                  # lib 46 件 / 統合テスト 6 件 成功
+```
+
+---
+
 ## この step で決めなかったこと（後の step へ）
 
 | 論点 | いまの挙動 | 決める step |
@@ -996,6 +1479,8 @@ gh pr create --base master --title "engine: step3 [[wikilink]] をノートへ�
 | `[[slug#見出し]]`（見出しへのリンク） | `slug#見出し` という slug として扱い、存在しないリンクになる | 必要になったら |
 | リンクの見た目（`wikilink-broken` の色など） | class を付けるだけ | step6（CSS） |
 | `slug.html` の置き場所 | 相対パスなので、`public/` 直下にフラットに置く前提 | step6（出力） |
+| `\(` の `\` が消える | CommonMark のエスケープで `(` になる（wikilink の除外は `math.rs` がソースを見るので影響しない） | step8（KaTeX） |
+| `#tag` を数式の中で展開しない | 結合後の Text には位置情報がないので、`math_ranges` をそのままは使えない | step4（`#tag`） |
 
 ## 次の step
 
