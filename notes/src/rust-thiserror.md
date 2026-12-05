@@ -1,11 +1,11 @@
 ---
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # Rustの`thiserror`（エラー型の定型コードを生成するderive）
 
-`thiserror::Error`は、標準の`std::error::Error`の実装を生成するderiveマクロ。自分でエラー型を定義するときに使う。
+`thiserror::Error`は、標準の`std::error::Error`の実装を生成する[[rust-derive|deriveマクロ]]。自分でエラー型を定義するときに使う。
 
 ```toml
 [dependencies]
