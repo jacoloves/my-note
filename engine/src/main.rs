@@ -1,18 +1,18 @@
 //! my-note エンジンの CLI。
 //!
-//! step3 時点の使い方:
-//! - `cargo run` / `cargo run -- <dir>`         … ノート一覧を表示
-//! - `cargo run -- <dir> <slug>`                … そのノートの本文を HTML にして表示
-//!   （存在しないノートへの `[[...]]` があれば、標準エラー出力に警告を出す）
+//! step5 時点の使い方:
+//! - `cargo run` / `cargo run -- <dir>`         … ノート一覧と、タグの種類数を表示
+//! - `cargo run -- <dir> <slug>`                … そのノートの本文を HTML にして表示し、
+//!   続けてバックリンク（🔗 リンクされているノート）とタグを表示
 //!
+//! どちらの場合も、存在しないノートへの `[[...]]` があれば全ノート分を標準エラー出力に警告する。
 //! build / serve サブコマンドは後の step で追加する。
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use my_note_engine::markdown::render_markdown;
 use my_note_engine::note::load_notes;
+use my_note_engine::site::{Page, Site};
 
 fn main() -> ExitCode {
     // 先頭（プログラム名）を飛ばして、引数を順に取り出す。
@@ -34,40 +34,21 @@ fn main() -> ExitCode {
         }
     };
 
+    // pass2: 全ノートを HTML にし、バックリンク・タグ・存在しないリンクを集計する。
+    let site = Site::build(notes);
+
+    // 存在しないノートへのリンクは警告にとどめる（終了コードは 0 のまま）。
+    // step5 からは全ノートを HTML にするので、表示するノートに関係なく全件を警告する。
+    warn_broken_links(&site, &dir);
+
     match slug {
-        // slug なし: step1 と同じく一覧を表示する。
         None => {
-            for note in &notes {
-                println!(
-                    "{}\t{}\t(created: {}, updated: {})",
-                    note.slug,
-                    note.title,
-                    note.created.as_deref().unwrap_or("-"),
-                    note.updated.as_deref().unwrap_or("-"),
-                );
-            }
-            println!("{} 件のノートを読み込みました", notes.len());
+            print_index(&site);
             ExitCode::SUCCESS
         }
-        // slug あり: そのノートの本文を HTML にして表示する。
-        Some(slug) => match notes.iter().find(|note| note.slug == slug) {
-            Some(note) => {
-                // wikilink の解決に使う「slug → タイトル」の表（step5 で site.rs に移す）。
-                let titles: HashMap<String, String> = notes
-                    .iter()
-                    .map(|note| (note.slug.clone(), note.title.clone()))
-                    .collect();
-
-                let rendered = render_markdown(&note.body, &titles);
-                print!("{}", rendered.html);
-
-                // 存在しないノートへのリンクは警告にとどめる（HTML は出力済み・終了コードは 0）。
-                for target in &rendered.broken_links {
-                    eprintln!(
-                        "警告: {slug}.md の [[{target}]] のリンク先が見つかりません\n  原因: {} に {target}.md がありません\n  対処: slug の綴りを確認するか、{target}.md を作成してください。",
-                        dir.display()
-                    );
-                }
+        Some(slug) => match site.page(&slug) {
+            Some(page) => {
+                print_page(&site, page);
                 ExitCode::SUCCESS
             }
             None => {
@@ -78,5 +59,58 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+    }
+}
+
+/// 存在しないノートへのリンクを、1件ずつ標準エラー出力に警告する。
+fn warn_broken_links(site: &Site, dir: &Path) {
+    for broken in &site.broken_links {
+        eprintln!(
+            "警告: {}.md の [[{}]] のリンク先が見つかりません\n  原因: {} に {}.md がありません\n  対処: slug の綴りを確認するか、{}.md を作成してください。",
+            broken.from,
+            broken.target,
+            dir.display(),
+            broken.target,
+            broken.target
+        );
+    }
+}
+
+/// slug なし: ノート一覧（step1 と同じ形式）と、件数・タグの種類数を表示する。
+fn print_index(site: &Site) {
+    for page in &site.pages {
+        let note = &page.note;
+        println!(
+            "{}\t{}\t(created: {}, updated: {})",
+            note.slug,
+            note.title,
+            note.created.as_deref().unwrap_or("-"),
+            note.updated.as_deref().unwrap_or("-"),
+        );
+    }
+    println!(
+        "{} 件のノート・{} 種類のタグを読み込みました",
+        site.pages.len(),
+        site.tags.len()
+    );
+}
+
+/// slug あり: 本文の HTML と、バックリンク・タグを表示する。
+fn print_page(site: &Site, page: &Page) {
+    print!("{}", page.rendered.html);
+
+    // HTML の後ろに、確認用のテキストとして続ける（step6 でテンプレートに置き換える）。
+    println!("\n--- 🔗 リンクされているノート ---");
+    for from in site.backlinks_of(&page.note.slug) {
+        // バックリンクの slug は Site に存在するノートから集めたものなので、必ず引ける。
+        let title = site.page(from).map_or("", |p| p.note.title.as_str());
+        println!("{from}\t{title}");
+    }
+
+    println!("--- タグ ---");
+    for tag in page.tags() {
+        // そのタグを持つノートの件数も表示する（タグページに並ぶ件数）。
+        let count = site.tags.get(tag).map_or(0, Vec::len);
+        println!("#{tag}\t({count} 件)");
     }
 }

@@ -30,7 +30,7 @@ println!("{b:?}");        // Debug → Point { x: 1, y: 2 }
 | `PartialEq` | `==` `!=` | structは全フィールドが等しければ等しい。enumは同じバリアント同士が等しい（中身も比較する） | 全フィールドが`PartialEq` |
 | `Eq` | 完全な同値関係であることの表明 | メソッドはない | `PartialEq` |
 | `PartialOrd` | `<` `>` など | フィールドを定義順に比較 | `PartialEq` |
-| `Ord` | 全順序（`sort()`など） | `PartialOrd`と同じ順序 | `PartialOrd`と`Eq` |
+| `Ord` | 全順序（`sort()`、[[rust-btreemap|BTreeMap]]のキーなど） | `PartialOrd`と同じ順序 | `PartialOrd`と`Eq` |
 | `Hash` | `HashMap`/`HashSet`のキー | 各フィールドのハッシュを組み合わせる | 全フィールドが`Hash` |
 | `Default` | `T::default()` | 各フィールドの`default`を呼ぶ | 全フィールドが`Default`（structの場合） |
 
