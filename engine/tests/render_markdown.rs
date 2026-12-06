@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use my_note_engine::markdown::render_markdown;
 use my_note_engine::note::{load_note, load_notes};
+use my_note_engine::site::titles;
 
 /// テスト用ノートのディレクトリ。
 fn fixtures_dir() -> PathBuf {
@@ -26,10 +27,7 @@ fn renders_body_of_loaded_note() {
 #[test]
 fn resolves_wikilinks_with_titles_of_loaded_notes() {
     let notes = load_notes(&fixtures_dir()).unwrap();
-    let titles: HashMap<String, String> = notes
-        .iter()
-        .map(|note| (note.slug.clone(), note.title.clone()))
-        .collect();
+    let titles = titles(&notes);
 
     let rendered = render_markdown("[[beta]] と [[gamma]]\n", &titles);
 
