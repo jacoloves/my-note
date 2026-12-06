@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use my_note_engine::note::load_notes;
-use my_note_engine::site::{self, Page, Site};
+use my_note_engine::site::{Page, Site};
 
 fn main() -> ExitCode {
     // 先頭（プログラム名）を飛ばして、引数を順に取り出す。
