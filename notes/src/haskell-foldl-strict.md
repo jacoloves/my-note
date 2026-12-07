@@ -62,6 +62,8 @@ foldl' (\(s, c) x -> let !s' = s + x
 
 正格フィールド（`data Acc = Acc !Int !Int`）を持つ型を累積値にする方法もある。
 
+[[haskell-foldl-strict-experiment|メモリ使用量を比べた実験]]では、タプルを累積値にした版は `-O2` でもサンクが残った。
+
 ## 使い分け
 
 | 観点 | `foldr` | `foldl` | `foldl'` |
