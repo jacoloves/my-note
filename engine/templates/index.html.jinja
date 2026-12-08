@@ -1,0 +1,12 @@
+{#- ノート一覧（index.html）。notes は更新日の新しい順。 -#}
+{% extends "base.html.jinja" %}
+{% block title %}ノート一覧{% endblock %}
+{% block main %}
+<h1>ノート一覧</h1>
+<p>{{ notes | length }} 件（更新日の新しい順）</p>
+<ul class="note-list">
+{% for note in notes %}
+<li>{% if note.updated %}<time>{{ note.updated }}</time> {% endif %}<a href="{{ note.slug }}.html">{{ note.title }}</a></li>
+{% endfor %}
+</ul>
+{% endblock %}

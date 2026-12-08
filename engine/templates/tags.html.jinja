@@ -1,0 +1,12 @@
+{#- タグ一覧（tags.html）。tags はタグ名順。 -#}
+{% extends "base.html.jinja" %}
+{% block title %}タグ一覧{% endblock %}
+{% block main %}
+<h1>タグ一覧</h1>
+<p>{{ tags | length }} 種類</p>
+<ul class="tag-list">
+{% for tag in tags %}
+<li><a class="tag" href="tags/{{ tag.name }}.html">#{{ tag.name }}</a> <span class="count">{{ tag.count }}</span></li>
+{% endfor %}
+</ul>
+{% endblock %}
