@@ -1,0 +1,12 @@
+{#- タグ1つ分のページ（tags/<tag>.html）。tags/ の中にあるので、ノートへは ../ を付ける。 -#}
+{% extends "base.html.jinja" %}
+{% block title %}#{{ name }}{% endblock %}
+{% block main %}
+<h1>#{{ name }}</h1>
+<p>{{ notes | length }} 件</p>
+<ul class="note-list">
+{% for note in notes %}
+<li><a href="{{ root }}{{ note.slug }}.html">{{ note.title }}</a></li>
+{% endfor %}
+</ul>
+{% endblock %}

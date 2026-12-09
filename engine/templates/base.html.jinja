@@ -1,0 +1,20 @@
+{#- 全ページ共通の骨組み。各ページは extends して title と main のブロックを埋める。
+    root はルートへの相対パス（"" か "../"）。CSS とナビのリンクに使う。 -#}
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} | my-note</title>
+<link rel="stylesheet" href="{{ root }}style.css">
+</head>
+<body>
+<header class="site-header">
+<a class="site-name" href="{{ root }}index.html">my-note</a>
+<nav><a href="{{ root }}tags.html">タグ一覧</a></nav>
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

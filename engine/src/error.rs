@@ -59,3 +59,50 @@ pub enum NoteError {
     )]
     MissingTitle { slug: String },
 }
+
+/// HTML の書き出し（pass3）で起きるエラー。
+#[derive(Debug, Error)]
+pub enum RenderError {
+    /// テンプレートファイルを読み込めなかった（存在しない・権限がない・UTF-8 でない等）。
+    #[error(
+        "テンプレートを読み込めませんでした: {path}\n  原因: {source}\n  対処: engine/templates/ にこのファイルがあるか確認してください（render.rs の TEMPLATE_NAMES に並ぶ全ファイルが必要です）。"
+    )]
+    TemplateIo {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// テンプレートの構文エラー、または描画中のエラー（未定義の変数など）。
+    // `{source:#}` は minijinja のエラーを「該当行と ^^^ の印」付きで表示する（代替表示）。
+    #[error(
+        "テンプレート {name} を処理できませんでした\n  原因: {source:#}\n  対処: 上に示された行の構文と、変数名が render.rs の渡す変数と一致しているかを確認してください。"
+    )]
+    Template {
+        name: String,
+        #[source]
+        source: minijinja::Error,
+    },
+
+    /// 出力先のファイル・ディレクトリを作れなかった。
+    #[error(
+        "ファイルを書き出せませんでした: {path}\n  原因: {source}\n  対処: 出力先の親ディレクトリが存在し、書き込み権限があるか確認してください。"
+    )]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// 出力先が空でなく、前回のビルドの印もない（消してよいディレクトリか分からない）。
+    #[error(
+        "出力先を作り直せません: {path}\n  原因: 空ではなく、前回のビルドで作った印（.my-note-build）もありません。丸ごと消すと、関係のないファイルまで消える恐れがあるので止めました。\n  対処: 出力先のパスが正しいか確認してください。正しければ、中身を確認してから手で削除し、もう一度実行してください。"
+    )]
+    UnsafeOutDir { path: PathBuf },
+
+    /// エンジンが使うページと同じ名前のノートがある。
+    #[error(
+        "{slug}.md: このファイル名はノートに使えません\n  原因: {slug}.html はエンジンが作るページ（index.html: ノート一覧 / tags.html: タグ一覧）と同じ名前になり、上書きしてしまいます。\n  対処: ファイル名を変えてください（例: {slug}-note.md）。"
+    )]
+    ReservedSlug { slug: String },
+}

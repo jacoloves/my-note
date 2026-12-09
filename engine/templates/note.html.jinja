@@ -1,0 +1,25 @@
+{#- ノート1件のページ。タイトルの <h1> は body に含まれる（step1 の決定）ので、ここでは出さない。 -#}
+{% extends "base.html.jinja" %}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+<article class="note">
+{% if created or updated %}
+<p class="note-dates">
+{%- if created %}作成 <time>{{ created }}</time>{% endif %}
+{%- if created and updated %} / {% endif %}
+{%- if updated %}更新 <time>{{ updated }}</time>{% endif -%}
+</p>
+{% endif %}
+{{ body }}
+</article>
+{% if backlinks %}
+<section class="backlinks">
+<h2>🔗 リンクされているノート</h2>
+<ul>
+{% for link in backlinks %}
+<li><a href="{{ link.slug }}.html">{{ link.title }}</a></li>
+{% endfor %}
+</ul>
+</section>
+{% endif %}
+{% endblock %}
