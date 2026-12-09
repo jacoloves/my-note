@@ -1,52 +1,90 @@
 //! my-note エンジンの CLI。
 //!
-//! step5 時点の使い方:
+//! step6 時点の使い方（engine/ で実行する）:
+//! - `cargo run -- build [<dir>] [<out>]`        … 全ノートを HTML にして `<out>` に書き出す
+//!   （省略時は `../notes/src` → `../public`。テンプレートと CSS は engine/templates/・engine/static/）
 //! - `cargo run` / `cargo run -- <dir>`         … ノート一覧と、タグの種類数を表示
 //! - `cargo run -- <dir> <slug>`                … そのノートの本文を HTML にして表示し、
 //!   続けてバックリンク（🔗 リンクされているノート）とタグを表示
 //!
-//! どちらの場合も、存在しないノートへの `[[...]]` があれば全ノート分を標準エラー出力に警告する。
-//! build / serve サブコマンドは後の step で追加する。
+//! どの場合も、存在しないノートへの `[[...]]` があれば全ノート分を標準エラー出力に警告する。
+//! serve サブコマンドは step7 で追加する。
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use my_note_engine::note::load_notes;
+use my_note_engine::render::{Renderer, write_site};
 use my_note_engine::site::{Page, Site};
 
-fn main() -> ExitCode {
-    // 先頭（プログラム名）を飛ばして、引数を順に取り出す。
-    let mut args = std::env::args().skip(1);
-    // 第1引数でノートのディレクトリを指定できる。省略時は engine/ から見た ../notes/src。
-    let dir = args
-        .next()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("../notes/src"));
-    // 第2引数: HTML を表示したいノートの slug（省略可）。
-    let slug = args.next();
+/// ノートのディレクトリの既定値（engine/ から見たパス）。
+const DEFAULT_NOTES_DIR: &str = "../notes/src";
+/// 出力先の既定値（engine/ から見たパス。.gitignore 済み）。
+const DEFAULT_OUT_DIR: &str = "../public";
 
-    let notes = match load_notes(&dir) {
-        Ok(notes) => notes,
-        Err(err) => {
-            // panic させず、詳細なメッセージを表示して終了コード 1 で終える。
-            eprintln!("エラー: {err}");
-            return ExitCode::FAILURE;
-        }
+fn main() -> ExitCode {
+    // 先頭（プログラム名）を飛ばして、引数を集める。
+    let args: Vec<String> = std::env::args().skip(1).collect();
+
+    // 第1引数が build ならサブコマンド。それ以外は step5 までと同じ「確認用の表示」。
+    match args.first().map(String::as_str) {
+        Some("build") => run_build(&args[1..]),
+        _ => run_show(&args),
+    }
+}
+
+/// `build [<dir>] [<out>]`: 全ノートを HTML ファイルとして書き出す。
+fn run_build(args: &[String]) -> ExitCode {
+    let dir = PathBuf::from(args.first().map_or(DEFAULT_NOTES_DIR, String::as_str));
+    let out = PathBuf::from(args.get(1).map_or(DEFAULT_OUT_DIR, String::as_str));
+
+    // テンプレートと CSS はエンジンの一部なので、実行した場所によらず engine/ を基準にする。
+    // CARGO_MANIFEST_DIR はコンパイル時に埋め込まれる engine/ の絶対パス。
+    // 埋め込むのは「場所」だけで、中身は実行のたびに読むので、デザインの変更に再コンパイルは要らない。
+    let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    let Some(site) = load_site(&dir) else {
+        return ExitCode::FAILURE;
     };
 
-    // pass2: 全ノートを HTML にし、バックリンク・タグ・存在しないリンクを集計する。
-    let site = Site::build(notes);
+    let result = Renderer::from_dir(&engine_dir.join("templates"))
+        .and_then(|renderer| write_site(&site, &renderer, &engine_dir.join("static"), &out));
 
-    // 存在しないノートへのリンクは警告にとどめる（終了コードは 0 のまま）。
-    // step5 からは全ノートを HTML にするので、表示するノートに関係なく全件を警告する。
-    warn_broken_links(&site, &dir);
+    match result {
+        Ok(summary) => {
+            println!(
+                "{} に {} 件のノート・{} 件のタグページを書き出しました\n  確認: open {}",
+                out.display(),
+                summary.notes,
+                summary.tags,
+                out.join("index.html").display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("エラー: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `[<dir>] [<slug>]`: ノート一覧、または1件の HTML を標準出力に表示する（step5 までの動作）。
+fn run_show(args: &[String]) -> ExitCode {
+    // 第1引数でノートのディレクトリを指定できる。
+    let dir = PathBuf::from(args.first().map_or(DEFAULT_NOTES_DIR, String::as_str));
+    // 第2引数: HTML を表示したいノートの slug（省略可）。
+    let slug = args.get(1);
+
+    let Some(site) = load_site(&dir) else {
+        return ExitCode::FAILURE;
+    };
 
     match slug {
         None => {
             print_index(&site);
             ExitCode::SUCCESS
         }
-        Some(slug) => match site.page(&slug) {
+        Some(slug) => match site.page(slug) {
             Some(page) => {
                 print_page(&site, page);
                 ExitCode::SUCCESS
@@ -60,6 +98,27 @@ fn main() -> ExitCode {
             }
         },
     }
+}
+
+/// ノートを読み込んで Site を作り、存在しないリンクを警告する。
+///
+/// 読み込みに失敗したらエラーを表示して None を返す（呼び出し側は終了コード 1 で終える）。
+fn load_site(dir: &Path) -> Option<Site> {
+    let notes = match load_notes(dir) {
+        Ok(notes) => notes,
+        Err(err) => {
+            // panic させず、詳細なメッセージを表示する。
+            eprintln!("エラー: {err}");
+            return None;
+        }
+    };
+
+    // pass2: 全ノートを HTML にし、バックリンク・タグ・存在しないリンクを集計する。
+    let site = Site::build(notes);
+
+    // 存在しないノートへのリンクは警告にとどめる（build も止めない）。
+    warn_broken_links(&site, dir);
+    Some(site)
 }
 
 /// 存在しないノートへのリンクを、1件ずつ標準エラー出力に警告する。

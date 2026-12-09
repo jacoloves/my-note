@@ -18,8 +18,8 @@
 //! 本文中のリンクは相対パス（`slug.html`・`tags/<tag>.html`）なので、
 //! ノートは `public/` 直下、タグページは `tags/` の中（ルートは `../`）に置く。
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use minijinja::syntax::SyntaxConfig;
 use minijinja::{AutoEscape, Environment, UndefinedBehavior, Value, context};
@@ -30,7 +30,7 @@ use crate::site::{Page, Site};
 /// `Renderer::from_dir` が読み込むテンプレート。どれか1つでも欠けていればエラーにする。
 pub const TEMPLATE_NAMES: [&str; 5] = [
     "base.html.jinja",
-    "note.html,jinja",
+    "note.html.jinja",
     "index.html.jinja",
     "tag.html.jinja",
     "tags.html.jinja",
@@ -103,39 +103,225 @@ impl Renderer {
     }
 
     /// ノート1件のページ（`<slug>.html`）。
-    pub fn note(&self, _site: &Site, _page: &Page) -> Result<String, RenderError> {
-        Ok(String::new())
+    pub fn note(&self, site: &Site, page: &Page) -> Result<String, RenderError> {
+        // バックリンクは slug 順。site に存在するノートから集めたものなので必ず引ける
+        let backlinks: Vec<Value> = site
+            .backlinks_of(&page.note.slug)
+            .iter()
+            .filter_map(|slug| site.page(slug))
+            .map(note_link)
+            .collect();
+
+        self.render(
+            "note.html.jinja",
+            context! {
+                root => root(""),
+                title => page.note.title.clone(),
+                created => page.note.created.clone(),
+                updated => page.note.updated.clone(),
+                // 本文は自前の変換層が作った HTML なので、エスケープしない（safe にする）。
+                body => Value::from_safe_string(page.rendered.html.clone()),
+                backlinks => backlinks,
+            },
+        )
     }
 
-    /// ノート一覧のページ（`index.html`）。Red: まだ空文字を返す。
-    pub fn index(&self, _site: &Site) -> Result<String, RenderError> {
-        Ok(String::new())
+    /// ノート一覧のページ（`index.html`）。更新日の新しい順。
+    pub fn index(&self, site: &Site) -> Result<String, RenderError> {
+        let notes: Vec<Value> = recent_pages(site).into_iter().map(note_link).collect();
+
+        self.render(
+            "index.html.jinja",
+            context! {
+                root => root(""),
+                notes => notes,
+            },
+        )
     }
 
-    /// タグ1つ分のページ（`tags/<tag>.html`）。Red: まだ空文字を返す。
-    pub fn tag(&self, _site: &Site, _name: &str) -> Result<String, RenderError> {
-        Ok(String::new())
+    /// タグ1つ分のページ（`tags/<tag>.html`）。ノートは slug 順。
+    pub fn tag(&self, site: &Site, name: &str) -> Result<String, RenderError> {
+        let notes: Vec<Value> = site
+            .tags
+            .get(name)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|slug| site.page(slug))
+            .map(note_link)
+            .collect();
+
+        self.render(
+            "tag.html.jinja",
+            context! {
+                // tags/ の中に置くので、ルートへは1つ上がる。
+                root => root("../"),
+                name => name,
+                notes => notes,
+            },
+        )
     }
 
-    /// タグ一覧のページ（`tags.html`）。Red: まだ空文字を返す。
-    pub fn tags(&self, _site: &Site) -> Result<String, RenderError> {
-        Ok(String::new())
+    /// タグ一覧のページ（`tags.html`）。タグ名順。
+    pub fn tags(&self, site: &Site) -> Result<String, RenderError> {
+        let tags: Vec<Value> = site
+            .tags
+            .iter()
+            .map(|(name, slugs)| {
+                context! {
+                    name => name.clone(),
+                    count => slugs.len(),
+                }
+            })
+            .collect();
+
+        self.render(
+            "tags.html.jinja",
+            context! {
+                root => root(""),
+                tags => tags,
+            },
+        )
+    }
+
+    /// 名前でテンプレートを引いて描画する。どちらの失敗も `RenderError::Template` にする。
+    fn render(&self, name: &str, ctx: Value) -> Result<String, RenderError> {
+        self.env
+            .get_template(name)
+            .and_then(|template| template.render(ctx))
+            .map_err(|source| RenderError::Template {
+                name: name.to_string(),
+                source,
+            })
     }
 }
 
-/// サイト全体を `out` に書き出す。Red: まだ何も書かずに 0 件を返す。
+/// サイト全体を `out` に書き出す。
+///
+/// 1. slug がエンジンのページと衝突しないか確かめる（何も消さないうちに）
+/// 2. 出力先を作り直す（前回のビルドの残りを消す）
+/// 3. ノート・一覧・タグページを書き、`static_dir` のファイルをコピーする
 pub fn write_site(
-    _site: &Site,
-    _renderer: &Renderer,
-    _static_dir: &Path,
-    _out: &Path,
+    site: &Site,
+    renderer: &Renderer,
+    static_dir: &Path,
+    out: &Path,
 ) -> Result<BuildSummary, RenderError> {
-    Ok(BuildSummary { notes: 0, tags: 0 })
+    check_reserved_slugs(site)?;
+    prepare_out_dir(out)?;
+
+    for page in &site.pages {
+        let html = renderer.note(site, page)?;
+        write_file(&out.join(format!("{}.html", page.note.slug)), &html)?;
+    }
+    write_file(&out.join("index.html"), &renderer.index(site)?)?;
+    write_file(&out.join("tags.html"), &renderer.tags(site)?)?;
+
+    let tags_dir = out.join("tags");
+    fs::create_dir_all(&tags_dir).map_err(io_error(&tags_dir))?;
+    for name in site.tags.keys() {
+        write_file(
+            &tags_dir.join(format!("{name}.html")),
+            &renderer.tag(site, name)?,
+        )?;
+    }
+
+    copy_static(static_dir, out)?;
+
+    Ok(BuildSummary {
+        notes: site.pages.len(),
+        tags: site.tags.len(),
+    })
 }
 
-/// slug がエンジンのページ名（`RESERVED_SLUGS`）と同じノートがあればエラーにする。Red: まだ常に Ok。
-fn check_reserved_slugs(_site: &Site) -> Result<(), RenderError> {
+/// テンプレートに渡す「ルートへの相対パス」（`""` か `"../"`）。
+///
+/// minijinja の HTML エスケープは `/` も `&#x2f;` にするので、safe にして渡す。
+/// 中身はこのファイルの中の定数だけなので、エスケープしなくても安全。
+fn root(path: &'static str) -> Value {
+    Value::from_safe_string(path.to_string())
+}
+
+/// ノートへのリンクに使う情報（一覧・バックリンク・タグページで共通）。
+fn note_link(page: &Page) -> Value {
+    context! {
+        slug => page.note.slug.clone(),
+        title => page.note.title.clone(),
+        updated => page.note.updated.clone(),
+    }
+}
+
+/// 更新日の新しい順に並べたページ。更新日のないノートは最後。同じ日なら slug 順。
+fn recent_pages(site: &Site) -> Vec<&Page> {
+    let mut pages: Vec<&Page> = site.pages.iter().collect();
+    // Option の順序は None < Some なので、b と a を逆に比べると「新しい順・None は最後」になる。
+    // sort_by は安定ソートなので、同じ日のノートは元の slug 順のまま残る。
+    pages.sort_by(|a, b| b.note.updated.cmp(&a.note.updated));
+    pages
+}
+
+/// slug がエンジンのページ名（`RESERVED_SLUGS`）と同じノートがあればエラーにする。
+fn check_reserved_slugs(site: &Site) -> Result<(), RenderError> {
+    match site
+        .pages
+        .iter()
+        .find(|page| RESERVED_SLUGS.contains(&page.note.slug.as_str()))
+    {
+        Some(page) => Err(RenderError::ReservedSlug {
+            slug: page.note.slug.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// 出力先を空の状態にし、印のファイルを置く。
+///
+/// - 存在しない → 作る
+/// - 空、または印（`.my-note-build`）がある → 丸ごと消して作り直す
+/// - それ以外 → 消してよいか分からないので `UnsafeOutDir`
+fn prepare_out_dir(out: &Path) -> Result<(), RenderError> {
+    match fs::read_dir(out) {
+        Ok(mut entries) => {
+            let is_empty = entries.next().is_none();
+            if !is_empty && !out.join(MARKER).is_file() {
+                return Err(RenderError::UnsafeOutDir {
+                    path: out.to_path_buf(),
+                });
+            }
+            fs::remove_dir_all(out).map_err(io_error(out))?;
+        }
+        // 存在しないのは初回のビルド。作るだけでよい。
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(io_error(out)(err)),
+    }
+
+    fs::create_dir_all(out).map_err(io_error(out))?;
+    write_file(
+        &out.join(MARKER),
+        "my-note-engine の出力先です。ビルドのたびに丸ごと作り直されます。\n",
+    )
+}
+
+/// `static_dir` 直下のファイルを `out` 直下にコピーする（サブディレクトリは対象外）。
+fn copy_static(static_dir: &Path, out: &Path) -> Result<(), RenderError> {
+    for entry in fs::read_dir(static_dir).map_err(io_error(static_dir))? {
+        let path = entry.map_err(io_error(static_dir))?.path();
+        if let (true, Some(name)) = (path.is_file(), path.file_name()) {
+            let dest = out.join(name);
+            fs::copy(&path, &dest).map_err(io_error(&dest))?;
+        }
+    }
     Ok(())
+}
+
+/// ファイルを書く。失敗したらどのパスか付きのエラーにする。
+fn write_file(path: &Path, contents: &str) -> Result<(), RenderError> {
+    fs::write(path, contents).map_err(io_error(path))
+}
+
+/// io::Error を、パス付きの `RenderError::Io` に変える関数を返す（`map_err` に渡す用）。
+fn io_error(path: &Path) -> impl FnOnce(io::Error) -> RenderError {
+    let path: PathBuf = path.to_path_buf();
+    move |source| RenderError::Io { path, source }
 }
 
 #[cfg(test)]
@@ -275,7 +461,7 @@ mod tests {
             note("b", "ビー", None, "#ai"),
         ]);
         let r = renderer(
-            "tag.html.jinja",
+            "tags.html.jinja",
             "{% for t in tags %}{{ t.name }}={{ t.count }},{% endfor %}",
         );
 

@@ -43,7 +43,7 @@ fn read(path: PathBuf) -> String {
 /// 期待するファイルがすべて書き出され、件数が返る
 #[test]
 fn writes_all_pages() {
-    let out = out_dir("wirtes_all_pages");
+    let out = out_dir("writes_all_pages");
 
     let summary = build(&out).unwrap();
 
@@ -94,7 +94,11 @@ fn tag_page_links_to_parent_dir() {
         html.contains("<a href=\"../leaf-a.html\">葉A</a>"),
         "{html}"
     );
-    assert!(html.contains("href=\"../style.css\""), "{html}")
+    assert!(
+        html.contains("<a href=\"../leaf-b.html\">葉B</a>"),
+        "{html}"
+    );
+    assert!(html.contains("href=\"../style.css\""), "{html}");
 }
 
 /// 作り直すときに、前回のビルドの残り（今はないノートのページ）を消す
