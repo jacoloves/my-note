@@ -8,6 +8,8 @@ pub mod markdown;
 pub mod math;
 pub mod note;
 pub mod render;
+pub mod server;
 pub mod site;
 pub mod tag;
+pub mod watch;
 pub mod wikilink;

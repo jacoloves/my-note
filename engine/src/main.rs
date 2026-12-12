@@ -1,6 +1,8 @@
 //! my-note エンジンの CLI。
 //!
-//! step6 時点の使い方（engine/ で実行する）:
+//! step7 時点の使い方（engine/ で実行する）:
+//! - `cargo run -- serve [<dir>] [<out>] [<port>]` … 全ノートを `<out>` に書き出して http://127.0.0.1:<port>/ で配信し、
+//!   ノート・テンプレート・CSS が変わるたびに書き出し直す（省略時は `../notes/src` → `../public`、ポート 3000）
 //! - `cargo run -- build [<dir>] [<out>]`        … 全ノートを HTML にして `<out>` に書き出す
 //!   （省略時は `../notes/src` → `../public`。テンプレートと CSS は engine/templates/・engine/static/）
 //! - `cargo run` / `cargo run -- <dir>`         … ノート一覧と、タグの種類数を表示
@@ -8,19 +10,27 @@
 //!   続けてバックリンク（🔗 リンクされているノート）とタグを表示
 //!
 //! どの場合も、存在しないノートへの `[[...]]` があれば全ノート分を標準エラー出力に警告する。
-//! serve サブコマンドは step7 で追加する。
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use my_note_engine::note::load_notes;
-use my_note_engine::render::{Renderer, write_site};
+use my_note_engine::render::{BuildSummary, Renderer, write_site};
+use my_note_engine::server::{bind, parse_port, serve};
 use my_note_engine::site::{Page, Site};
+use my_note_engine::watch::watch;
 
 /// ノートのディレクトリの既定値（engine/ から見たパス）。
 const DEFAULT_NOTES_DIR: &str = "../notes/src";
 /// 出力先の既定値（engine/ から見たパス。.gitignore 済み）。
 const DEFAULT_OUT_DIR: &str = "../public";
+/// serve の待ち受けポートの既定値。
+const DEFAULT_PORT: u16 = 3000;
+/// serve が変更を確かめる間隔。
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 fn main() -> ExitCode {
     // 先頭（プログラム名）を飛ばして、引数を集める。
@@ -29,6 +39,7 @@ fn main() -> ExitCode {
     // 第1引数が build ならサブコマンド。それ以外は step5 までと同じ「確認用の表示」。
     match args.first().map(String::as_str) {
         Some("build") => run_build(&args[1..]),
+        Some("serve") => run_serve(&args[1..]),
         _ => run_show(&args),
     }
 }
@@ -38,20 +49,8 @@ fn run_build(args: &[String]) -> ExitCode {
     let dir = PathBuf::from(args.first().map_or(DEFAULT_NOTES_DIR, String::as_str));
     let out = PathBuf::from(args.get(1).map_or(DEFAULT_OUT_DIR, String::as_str));
 
-    // テンプレートと CSS はエンジンの一部なので、実行した場所によらず engine/ を基準にする。
-    // CARGO_MANIFEST_DIR はコンパイル時に埋め込まれる engine/ の絶対パス。
-    // 埋め込むのは「場所」だけで、中身は実行のたびに読むので、デザインの変更に再コンパイルは要らない。
-    let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-
-    let Some(site) = load_site(&dir) else {
-        return ExitCode::FAILURE;
-    };
-
-    let result = Renderer::from_dir(&engine_dir.join("templates"))
-        .and_then(|renderer| write_site(&site, &renderer, &engine_dir.join("static"), &out));
-
-    match result {
-        Ok(summary) => {
+    match build(&dir, &out) {
+        Some(summary) => {
             println!(
                 "{} に {} 件のノート・{} 件のタグページを書き出しました\n  確認: open {}",
                 out.display(),
@@ -61,9 +60,92 @@ fn run_build(args: &[String]) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        None => ExitCode::FAILURE,
+    }
+}
+
+/// `serve [<dir>] [<out>] [<port>]`: 書き出して配信し、変更があれば書き出し直す（Ctrl+C まで戻らない）。
+fn run_serve(args: &[String]) -> ExitCode {
+    let dir = PathBuf::from(args.first().map_or(DEFAULT_NOTES_DIR, String::as_str));
+    let out = PathBuf::from(args.get(1).map_or(DEFAULT_OUT_DIR, String::as_str));
+
+    // ポートが使えないなら、ビルドする前に止める。
+    let listener = match args
+        .get(2)
+        .map_or(Ok(DEFAULT_PORT), |v| parse_port(v))
+        .and_then(bind)
+    {
+        Ok(listener) => listener,
         Err(err) => {
             eprintln!("エラー: {err}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // ビルド中は配信を待たせるためのロック。監視スレッドと配信（このスレッド）で共有する。
+    // 守るデータはなく、「今ビルドしているか」の排他だけに使うので中身は ()。
+    let build_lock = Arc::new(Mutex::new(()));
+
+    // 起動時に1回書き出す。失敗しても止めない（ノートを直して保存すれば、監視スレッドが書き出し直す）。
+    rebuild(&dir, &out);
+
+    let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let watched = vec![
+        dir.clone(),
+        engine_dir.join("templates"),
+        engine_dir.join("static"),
+    ];
+    let lock = Arc::clone(&build_lock);
+    let (watch_dir, watch_out) = (dir.clone(), out.clone());
+    thread::spawn(move || {
+        watch(&watched, POLL_INTERVAL, || {
+            println!("変更を検知しました。書き出し直します");
+            let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            rebuild(&watch_dir, &watch_out);
+        })
+    });
+
+    // listener.local_addr() は bind したアドレス。失敗しうるのは OS 側の異常だけなので、表示は既定値で代える。
+    let addr = listener
+        .local_addr()
+        .map_or_else(|_| format!("127.0.0.1:{DEFAULT_PORT}"), |a| a.to_string());
+    println!(
+        "http://{addr}/ で配信しています（{} の変更を {}ms ごとに確認します。Ctrl+C で終了）",
+        dir.display(),
+        POLL_INTERVAL.as_millis()
+    );
+    serve(&listener, &out, &build_lock)
+}
+
+/// serve 用: 書き出して、結果を1行で表示する（失敗したらエラーを表示するだけ）。
+fn rebuild(dir: &Path, out: &Path) {
+    if let Some(summary) = build(dir, out) {
+        println!(
+            "{} 件のノート・{} 件のタグページを書き出しました",
+            summary.notes, summary.tags
+        );
+    }
+}
+
+/// ノートを読み込み、テンプレートで HTML にして `out` に書き出す（build と serve で共通）。
+///
+/// 失敗したらエラーを表示して None を返す。
+fn build(dir: &Path, out: &Path) -> Option<BuildSummary> {
+    // テンプレートと CSS はエンジンの一部なので、実行した場所によらず engine/ を基準にする。
+    // CARGO_MANIFEST_DIR はコンパイル時に埋め込まれる engine/ の絶対パス。
+    // 埋め込むのは「場所」だけで、中身は実行のたびに読むので、デザインの変更に再コンパイルは要らない。
+    let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    let site = load_site(dir)?;
+
+    let result = Renderer::from_dir(&engine_dir.join("templates"))
+        .and_then(|renderer| write_site(&site, &renderer, &engine_dir.join("static"), out));
+
+    match result {
+        Ok(summary) => Some(summary),
+        Err(err) => {
+            eprintln!("エラー: {err}");
+            None
         }
     }
 }

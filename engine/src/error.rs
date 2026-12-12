@@ -106,3 +106,24 @@ pub enum RenderError {
     )]
     ReservedSlug { slug: String },
 }
+
+/// serve サブコマンド（HTTP サーバ）の起動で起きるエラー。
+#[derive(Debug, Error)]
+pub enum ServerError {
+    /// ポート番号として解釈できない引数が渡された。
+    #[error(
+        "ポート番号を解釈できません: {value:?}\n  原因: ポート番号は 1〜65535 の整数である必要があります。\n  対処: `cargo run -- serve ../notes/src ../public 3001` のように数字で指定してください。"
+    )]
+    InvalidPort { value: String },
+
+    /// 指定したアドレス・ポートで待ち受けを始められなかった。
+    #[error(
+        "{addr} で待ち受けを始められませんでした\n  原因: {source}\n  対処: 別の serve が動いていないか `lsof -i :{port}` で確認するか、`cargo run -- serve ../notes/src ../public 3001` のように別のポートを指定してください。"
+    )]
+    Bind {
+        addr: String,
+        port: u16,
+        #[source]
+        source: std::io::Error,
+    },
+}
