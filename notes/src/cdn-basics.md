@@ -1,6 +1,6 @@
 ---
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-12
 ---
 # CDN の基本
 
@@ -33,6 +33,7 @@ flowchart LR
 - **ヒット率** = HIT ÷ 全リクエスト。Cloudflare の例では、39ヒット・2ミスで 39/41 ≒ 0.951。
 - コピーをどのくらいの期間保持するかは、HTTP のヘッダーで決まる。詳細は [[http-cache-control]]。
 - どのリクエストを「同じもの」とみなすかや、古いコピーを消す方法は [[cdn-cache-key-and-purge]]。
+- CDN から読み込んだ JS・CSS が書き換えられていないかをブラウザに確かめさせる仕組みは [[subresource-integrity|SRI]]。
 
 ## 使われている例
 
