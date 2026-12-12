@@ -48,8 +48,8 @@ flowchart LR
 注意点:
 - pulldown-cmark は `[` `]` 等で Text イベントを細切れにするので、先に結合する。
 - Rust の `regex` は後読み `(?<!\w)` 非対応 → `#tag` の「直前が英数字なら無視」は `char` 操作で自作。
-- GFM の自動リンクは pulldown-cmark 非対応 → 自作（step8）。
-- 数式: pulldown-cmark の `ENABLE_MATH` は `$...$` 記法。AGENTS.md の `\(...\)` 仕様との整合は step8 で再検討。
+- GFM の拡張自動リンク（`<>` で囲まない URL）は pulldown-cmark 非対応 → 自作（step8 の `autolink.rs`。ASCII 以外の文字でも URL を終わらせる）。
+- 数式: pulldown-cmark の `ENABLE_MATH` は `$...$` 記法で AGENTS.md の `\(...\)` に合わないので使わない。`math.rs` が `<span class="math-inline/display">` にし、閲覧時に KaTeX で描画する（step4・step8）。
 
 ## モジュール構成
 
@@ -82,4 +82,4 @@ engine/
 | 5 | サイト索引・バックリンク・タグページ（`site.rs`） | バックリンク集計 |
 | 6 | minijinja テンプレート・CSS（`render.rs`） | 出力ファイル |
 | 7 | `serve`（`server.rs`）＋自動再ビルド | リクエスト解析の単体テスト |
-| 8 | mermaid・数式・URL 自動リンク | コード内不変換 |
+| 8 | mermaid・数式・URL 自動リンク（`mermaid.rs`・`math.rs`・`autolink.rs`） | コード内不変換・URL の終わり・使うページだけ JS を読む |

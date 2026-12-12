@@ -1,4 +1,5 @@
 {#- 全ページ共通の骨組み。各ページは extends して title と main のブロックを埋める。
+    head ブロックは、ページごとに <head> へ足すもの（ノートの KaTeX・mermaid.js）に使う。
     root はルートへの相対パス（"" か "../"）。CSS とナビのリンクに使う。 -#}
 <!DOCTYPE html>
 <html lang="ja">
@@ -7,6 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{% endblock %} | my-note</title>
 <link rel="stylesheet" href="{{ root }}style.css">
+{% block head %}{% endblock %}
 </head>
 <body>
 <header class="site-header">

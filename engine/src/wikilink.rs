@@ -276,7 +276,10 @@ mod tests {
     /// 独立した行の `$$` で囲んだディスプレイ数式の中は変換しない
     #[test]
     fn does_not_convert_inside_display_math_block() {
-        assert_eq!(html("$$\n[[moc]]\n$$\n"), "<p>$$\n[[moc]]\n$$</p>\n");
+        assert_eq!(
+            html("$$\n[[moc]]\n$$\n"),
+            "<p><span class=\"math-display\">\n[[moc]]\n</span></p>\n"
+        );
     }
 
     /// 1行の `$$ ... $$` の中も変換しない（ラベル付き・強調入りでも元の文字列のまま）
@@ -284,14 +287,17 @@ mod tests {
     fn does_not_convert_inside_inline_display_math() {
         assert_eq!(
             html("$$ [[moc|**太字**]] $$\n"),
-            "<p>$$ [[moc|**太字**]] $$</p>\n"
+            "<p><span class=\"math-display\"> [[moc|**太字**]] </span></p>\n"
         );
     }
 
     /// `\(...\)` のインライン数式の中も変換しない（`\` も消えない）
     #[test]
     fn does_not_convert_inside_inline_math() {
-        assert_eq!(html("\\([[moc]]\\)\n"), "<p>\\([[moc]]\\)</p>\n");
+        assert_eq!(
+            html("\\([[moc]]\\)\n"),
+            "<p><span class=\"math-inline\">[[moc]]</span></p>\n"
+        );
     }
 
     /// 数式の外の wikilink は、同じ行に数式があっても変換する
@@ -299,7 +305,7 @@ mod tests {
     fn converts_wikilink_next_to_math() {
         assert_eq!(
             html("\\(x\\) と [[moc]]\n"),
-            "<p>\\(x\\) と <a href=\"moc.html\">MOC</a></p>\n"
+            "<p><span class=\"math-inline\">x</span> と <a href=\"moc.html\">MOC</a></p>\n"
         );
     }
 

@@ -291,7 +291,7 @@ mod tests {
     fn does_not_convert_inside_math() {
         assert_eq!(
             html("$$ #tag $$ と \\(#tag\\)\n"),
-            "<p>$$ #tag $$ と \\(#tag\\)</p>\n"
+            "<p><span class=\"math-display\"> #tag </span> と <span class=\"math-inline\">#tag</span></p>\n"
         );
         assert!(tags("$$ #tag $$ と \\(#tag\\)\n").is_empty());
     }

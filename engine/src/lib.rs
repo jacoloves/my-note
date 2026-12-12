@@ -3,9 +3,11 @@
 //! main.rs（CLI）はこのライブラリを呼ぶだけの薄い層にし、
 //! ロジックはすべてここに置いてテストしやすくする。
 
+pub mod autolink;
 pub mod error;
 pub mod markdown;
 pub mod math;
+pub mod mermaid;
 pub mod note;
 pub mod render;
 pub mod server;

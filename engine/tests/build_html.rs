@@ -3,7 +3,7 @@
 //! ノートは build_site.rs と同じ tests/fixtures/site/ を使う:
 //! - hub.md    … leaf-a（2回）と leaf-b にリンク。#moc
 //! - leaf-a.md … hub と、存在しない missing にリンク。#rust #moc
-//! - leaf-b.md … コードの中にだけ [[hub]] を書く。#rust
+//! - leaf-b.md … コードの中にだけ [[hub]] を書く。数式・URL・mermaid の図がある。#rust
 //!
 //! 出力先は cargo が統合テスト用に用意する一時ディレクトリ（CARGO_TARGET_TMPDIR、target/tmp）。
 //! テストは並列に走るので、テストごとに別の名前のディレクトリを使う。
@@ -58,6 +58,8 @@ fn writes_all_pages() {
         "tags/moc.html",
         "tags/rust.html",
         "style.css",
+        "katex-init.js",
+        "mermaid-init.js",
     ] {
         assert!(out.join(file).is_file(), "{file} がありません");
     }
@@ -80,6 +82,37 @@ fn note_page_has_body_dates_and_backlinks() {
         "{html}"
     );
     assert!(html.contains("href=\"style.css\""), "{html}");
+}
+
+/// 数式・図のあるページだけが KaTeX・mermaid.js を読み込み、本文は描画用の要素になる
+#[test]
+fn note_page_loads_katex_and_mermaid_only_when_used() {
+    let out = out_dir("katex_mermaid");
+    build(&out).unwrap();
+
+    let leaf_b = read(out.join("leaf-b.html"));
+    for expected in [
+        // <head> の読み込み（CDN のライブラリと、static/ からコピーした初期化の JS）
+        "/katex.min.css\"",
+        "/katex.min.js\"",
+        "src=\"katex-init.js\"",
+        "/mermaid.min.js\"",
+        "src=\"mermaid-init.js\"",
+        // 本文
+        "<span class=\"math-inline\">x^2</span>",
+        "<div class=\"mermaid\">graph TD\n  A --&gt; B\n</div>",
+        "<a href=\"https://example.com/\">https://example.com/</a> 。",
+    ] {
+        assert!(
+            leaf_b.contains(expected),
+            "{expected} がありません\n{leaf_b}"
+        );
+    }
+
+    // 数式も図もないページは、どちらも読み込まない
+    let hub = read(out.join("hub.html"));
+    assert!(!hub.contains("katex"), "{hub}");
+    assert!(!hub.contains("mermaid"), "{hub}");
 }
 
 /// タグページは tags/ の中にあるので、ノートと CSS へのリンクに ../ が付く

@@ -85,3 +85,10 @@ blockquote { margin: 0; padding-left: 1rem; color: var(--fg-muted); border-left:
 .note-list time { color: var(--fg-muted); font-size: 0.875rem; margin-right: 0.5rem; }
 .tag-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .tag-list .count { color: var(--fg-muted); font-size: 0.875rem; }
+
+/* 数式（math.rs が付ける class。katex-init.js が KaTeX で描き直す）
+   長い式で本文の幅を突き抜けないよう、ディスプレイ数式は横にスクロールさせる。 */
+.math-display { display: block; overflow-x: auto; overflow-y: hidden; }
+
+/* mermaid の図（mermaid.rs が付ける class。mermaid-init.js が SVG に描き直す） */
+.mermaid { margin: 1rem 0; text-align: center; overflow-x: auto; }
