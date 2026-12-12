@@ -1,14 +1,7 @@
-//! 数式（`$$...$$` / `\(...\)`）を「不透明」にする（変換層の最初の段）。
-//!
-//! AGENTS.md の仕様では、数式の中の `[[...]]` や `#tag` は解釈しない。
-//! ところが pulldown-cmark は（`ENABLE_MATH` を有効にしない限り）数式を知らないので、
-//! - `$$ [[moc]] $$` の `[[moc]]` を wikilink の Link イベントにする
-//! - `\(` を CommonMark のエスケープとして扱い、`(` にしてしまう
-//! - `$$a*b*c$$` の `*b*` を強調にしてしまう
-//!
-//! そこで変換層の**最初**に、数式の部分のイベントを、元の文字列をそのまま持つ
+//! そこで変換層の**最初**に、数式の部分のイベントを、KaTeX に渡すための要素
+//! （`<span class="math-inline">…</span>` / `<span class="math-display">…</span>`）を持つ
 //! 1つの `InlineHtml` イベントに置き換える。`Text` ではなくなるので、後ろの層
-//! （wikilink・tag・step8 の URL 自動リンク）は数式を気にしなくてよくなる。
+//! （mermaid・wikilink・URL 自動リンク・tag）は数式を気にしなくてよくなる。
 //! コードの中をパーサが `Code` / コードブロックとして不透明に扱うのと同じ考え方。
 //!
 //! 数式の範囲は、イベントではなく**ソース文字列**を走査して求める
@@ -17,7 +10,13 @@
 //! `ENABLE_MATH` を使わない理由:
 //! - `\(...\)` に対応していない（`$...$` / `$$...$$` のみ）
 //! - AGENTS.md にない `$x$`（インライン数式）まで有効になってしまう
-//! - HTML の出力が `<span class="math ...">` に変わる（KaTeX 用の出力は step8 で決める）
+//! - HTML の出力が `<span class="math ...">` に変わり、クラス名を自分で決められない
+//!
+//! 閲覧時の描画（step8）: `static/katex-init.js` が `.math-inline` / `.math-display` を探し、
+//! 要素の文字列（区切り記号を除いた TeX）を `katex.render` に渡して描き直す。
+//! ディスプレイ数式も `<div>` ではなく `<span>` にする。`$$...$$` は段落（`<p>`）の中に現れ、
+//! `<p>` の中に `<div>` は置けない（ブラウザが段落を途中で閉じてしまう）ため。
+//! 中央寄せの行にするのは KaTeX の役目（`displayMode: true` で `display: block` の要素を作る）。
 
 use std::ops::Range;
 
@@ -30,15 +29,19 @@ const INLINE_OPEN: &str = "\\(";
 /// インライン数式の閉じ。
 const INLINE_CLOSE: &str = "\\)";
 
-/// 数式の部分のイベントを、元の文字列を持つ `InlineHtml` に置き換える。
+/// 数式の部分のイベントを、KaTeX に渡す要素を持つ `InlineHtml` に置き換える。
 ///
 /// - `events`: `source` を `Parser::into_offset_iter` で解析したイベントと、そのソース上の範囲。
 /// - `source`: 解析した Markdown 本文。
-/// - 戻り値: 置き換えた後のイベント列（後ろの層は位置情報を使わないので、範囲は捨てる）。
+/// - 戻り値: 置き換えた後のイベント列（後ろの層は位置情報を使わないので、範囲は捨てる）と、
+///   数式があったか（KaTeX を読み込むページを決めるのに使う）。
 ///
-/// 数式の中身は HTML エスケープして出すので、見た目は書いたとおりの文字列になる
-/// （`\(` の `\` も残る）。KaTeX で描画するための出力は step8 で決める。
-pub fn protect_math<'a>(events: Vec<(Event<'a>, Range<usize>)>, source: &'a str) -> Vec<Event<'a>> {
+/// 数式の中身（区切り記号を除いた TeX）は HTML エスケープして出す。
+/// JS が `textContent` で読むと、エスケープが戻って書いたとおりの TeX になる。
+pub fn protect_math<'a>(
+    events: Vec<(Event<'a>, Range<usize>)>,
+    source: &'a str,
+) -> (Vec<Event<'a>>, bool) {
     let math = math_ranges(source, &events);
     // 数式ごとに「置き換えの InlineHtml をもう出したか」。数式に最初に触れたイベントの位置で1回だけ出す。
     let mut emitted = vec![false; math.len()];
@@ -59,7 +62,8 @@ pub fn protect_math<'a>(events: Vec<(Event<'a>, Range<usize>)>, source: &'a str)
         }
     }
 
-    out
+    let has_math = !math.is_empty();
+    (out, has_math)
 }
 
 /// 元の文字列そのままの Text（ソース上の範囲 `range`）を、数式の境界で切り分けて出す。
@@ -103,17 +107,34 @@ fn emit_math<'a>(
 ) {
     if !emitted[i] {
         emitted[i] = true;
-        out.push(Event::InlineHtml(CowStr::from(escape_html(
+        out.push(Event::InlineHtml(CowStr::from(math_element(
             &source[math[i].clone()],
         ))));
     }
+}
+
+/// 区切り記号を含む数式（`$$x$$` / `\(x\)`）を、KaTeX に渡す要素の HTML にする。
+///
+/// 例: `$$a<b$$` → `<span class="math-display">a&lt;b</span>`
+///
+/// `math` は `math_ranges` が求めた範囲なので、必ず開き・閉じの区切りで囲まれている。
+fn math_element(math: &str) -> String {
+    let (class, open, close) = if math.starts_with(DISPLAY_DELIM) {
+        ("math-display", DISPLAY_DELIM, DISPLAY_DELIM)
+    } else {
+        ("math-inline", INLINE_OPEN, INLINE_CLOSE)
+    };
+    // 区切り記号を除いた TeX の部分。区切りは ASCII なので、バイトで切っても文字の境界になる。
+    let body = &math[open.len()..math.len() - close.len()];
+    format!("<span class=\"{class}\">{}</span>", escape_html(body))
 }
 
 /// 文字列を HTML の本文としてエスケープする（`<` → `&lt;` など）。
 ///
 /// pulldown-cmark はエスケープ関数を公開していないので、
 /// Text イベント1つを `push_html` に通して、ライブラリと同じエスケープを使う。
-fn escape_html(text: &str) -> String {
+/// `mermaid.rs` でも使う。
+pub(crate) fn escape_html(text: &str) -> String {
     let mut escaped = String::new();
     html::push_html(
         &mut escaped,
@@ -321,44 +342,56 @@ mod tests {
         assert!(math_texts("$$ **a $$ b**\n").is_empty());
     }
 
-    // ---- 数式を不透明にする（protect_math） ----
+    // ---- KaTeX に渡す要素にする（protect_math） ----
 
-    /// `$$...$$` は書いたとおりの文字列で出す
+    /// `$$...$$` を span.math-display にし、区切り記号を外す
     #[test]
-    fn keeps_display_math_as_written() {
-        assert_eq!(html("前 $$x^2$$ 後\n"), "<p>前 $$x^2$$ 後</p>\n");
-    }
-
-    /// 複数行の `$$...$$` も書いたとおりに出す
-    #[test]
-    fn keeps_multiline_display_math_as_written() {
-        assert_eq!(html("$$\na + b\n$$\n"), "<p>$$\na + b\n$$</p>\n");
-    }
-
-    /// `\(...\)` の `\` を消さない（エスケープとして扱わない）
-    #[test]
-    fn keeps_backslashes_of_inline_math() {
+    fn wraps_display_math_in_span() {
         assert_eq!(
-            html("点 \\(Q = dG\\) と \\(d\\)\n"),
-            "<p>点 \\(Q = dG\\) と \\(d\\)</p>\n"
+            html("前 $$x^2$$ 後\n"),
+            "<p>前 <span class=\"math-display\">x^2</span> 後</p>\n"
+        );
+    }
+
+    /// 複数行の `$$...$$` も、改行を残したまま1つの span にする
+    #[test]
+    fn wraps_multiline_display_math_in_span() {
+        assert_eq!(
+            html("$$\na + b\n$$\n"),
+            "<p><span class=\"math-display\">\na + b\n</span></p>\n"
+        );
+    }
+
+    /// `\(...\)` を span.math-inline にする。中の `\` は消さない（エスケープとして扱わない）
+    #[test]
+    fn wraps_inline_math_in_span() {
+        assert_eq!(
+            html("点 \\(Q = dG\\) と \\(\\bmod n\\)\n"),
+            "<p>点 <span class=\"math-inline\">Q = dG</span> と <span class=\"math-inline\">\\bmod n</span></p>\n"
         );
     }
 
     /// 数式の中の Markdown 記法（強調）を解釈しない
     #[test]
     fn does_not_interpret_markup_inside_math() {
-        assert_eq!(html("$$a*b*c$$\n"), "<p>$$a*b*c$$</p>\n");
+        assert_eq!(
+            html("$$a*b*c$$\n"),
+            "<p><span class=\"math-display\">a*b*c</span></p>\n"
+        );
     }
 
     /// 数式の中の HTML の特殊文字はエスケープする
     #[test]
     fn escapes_special_chars_inside_math() {
-        assert_eq!(html("\\(a < b\\)\n"), "<p>\\(a &lt; b\\)</p>\n");
+        assert_eq!(
+            html("\\(a < b\\)\n"),
+            "<p><span class=\"math-inline\">a &lt; b</span></p>\n"
+        );
     }
 
     /// コードの中の数式の区切りには触れない
     #[test]
-    fn does_not_touch_math_delimiters_in_code() {
+    fn dose_not_touch_match_delimiters_in_code() {
         assert_eq!(
             html("`\\(x\\)` と `$$`\n"),
             "<p><code>\\(x\\)</code> と <code>$$</code></p>\n"
@@ -367,7 +400,21 @@ mod tests {
 
     /// 段落をまたぐ `$$` は数式にせず、段落の構造を壊さない
     #[test]
-    fn keeps_paragraphs_when_range_crosses_them() {
+    fn keeps_paragraphs_whtn_range_crosses_them() {
         assert_eq!(html("$$ a\n\nb $$\n"), "<p>$$ a</p>\n<p>b $$</p>\n");
+    }
+
+    // ---- 数式があったか ----
+
+    /// 数式があれば has_math が true、なければ false
+    #[test]
+    fn reports_whether_math_exists() {
+        let has_math = |source: &str| render_markdown(source, &HashMap::new()).has_math;
+
+        assert!(has_math("\\(x\\)\n"));
+        assert!(has_math("$$x$$\n"));
+        assert!(!has_math("本文だけ\n"));
+        // コードの中の区切りや、閉じていない区切りは数式ではない。
+        assert!(!has_math("`$$x$$` と $$ だけ\n"));
     }
 }

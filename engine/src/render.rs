@@ -122,6 +122,9 @@ impl Renderer {
                 // 本文は自前の変換層が作った HTML なので、エスケープしない（safe にする）。
                 body => Value::from_safe_string(page.rendered.html.clone()),
                 backlinks => backlinks,
+                // 数式・図があるページだけ、KaTeX・mermaid.js を読み込むのに使う（step8）。
+                has_math => page.rendered.has_math,
+                has_mermaid => page.rendered.has_mermaid,
             },
         )
     }
@@ -508,5 +511,24 @@ mod tests {
             matches!(&err, RenderError::ReservedSlug { slug } if slug == "tags"),
             "{err}"
         );
+    }
+
+    /// 数式・mermaid の有無を渡す（テンプレートで KaTeX・mermaid.js を読み込むかを決める）
+    #[test]
+    fn note_passes_math_and_mermaid_flags() {
+        let site = Site::build(vec![
+            note("m", "数式", None, "\\(x\\)"),
+            note("d", "図", None, "```mermaid\ngraph TD\n```"),
+            note("p", "本文だけ", None, "本文"),
+        ]);
+        let r = renderer(
+            "note.html.jinja",
+            "{% if has_math %}math{% endif %}|{% if has_mermaid %}mermaid{% endif %}",
+        );
+        let flags = |slug: &str| r.note(&site, site.page(slug).unwrap()).unwrap();
+
+        assert_eq!(flags("m"), "math|");
+        assert_eq!(flags("d"), "|mermaid");
+        assert_eq!(flags("p"), "|");
     }
 }

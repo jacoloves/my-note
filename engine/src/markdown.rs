@@ -1,16 +1,19 @@
 //! Markdown 本文を HTML に変換する（パイプラインの pass2）。
 //!
 //! `events` と `push_html` の間に、独自記法の変換層を差し込む。
-//! - 数式を不透明にする（`math.rs`）。後ろの層が数式の中を変換しないようにするため、最初に行う
+//! - 数式を KaTeX に渡す要素にし、不透明にする（`math.rs`）。後ろの層が数式の中を変換しないようにするため、最初に行う
+//! - step8: mermaid のコードブロックを `<div class="mermaid">` にする（`mermaid.rs`）
 //! - step3: `[[wikilink]]`（`wikilink.rs`）
+//! - step8: 生の URL をリンクにする（`autolink.rs`）
 //! - step4: `#tag`（`tag.rs`）
-//! - step8: mermaid / 数式の描画 / URL 自動リンク
 
 use std::collections::HashMap;
 
 use pulldown_cmark::{Event, Options, Parser, TextMergeStream, html};
 
+use crate::autolink::resolve_autolinks;
 use crate::math::protect_math;
+use crate::mermaid::resolve_mermaid;
 use crate::tag::resolve_tags;
 use crate::wikilink::{WikiLinks, resolve_wikilinks};
 
@@ -25,6 +28,10 @@ pub struct Rendered {
     pub broken_links: Vec<String>,
     /// タグ（正規化した名前。出現順。重複を含む）。step5 のタグページで使う。
     pub tags: Vec<String>,
+    /// 数式があるか。あるページだけ KaTeX を読み込む（step8）。
+    pub has_math: bool,
+    /// mermaid の図があるか。あるページだけ mermaid.js を読み込む（step8）。
+    pub has_mermaid: bool,
 }
 
 /// 変換層を通した結果（イベント列と、途中で見つかったもの）。
@@ -35,13 +42,17 @@ struct Converted<'a> {
     wikilinks: WikiLinks,
     /// 見つかったタグ。
     tags: Vec<String>,
+    /// 数式があったか。
+    has_math: bool,
+    /// mermaid の図があったか。
+    has_mermaid: bool,
 }
 
 /// 有効にする Markdown 拡張。
 ///
 /// CommonMark にない GFM 系の記法のうち、ノートで使うものだけを有効にする。
 /// `[[...]]` の検出には ENABLE_WIKILINKS を使う（変換は `wikilink.rs`）。
-/// 数式（ENABLE_MATH）は step8 で扱いを決める。
+/// 数式は ENABLE_MATH を使わず、`math.rs` で扱う（理由は `math.rs` の先頭のコメント）。
 fn options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -55,26 +66,32 @@ fn options() -> Options {
 /// Markdown を解析し、独自記法を変換したイベント列を返す。
 ///
 /// 1. パーサのイベントを、ソース上の位置（バイト範囲）付きで受け取る
-/// 2. 数式の部分を、元の文字列を持つ1つのイベントに置き換える（`math.rs`）。
+/// 2. 数式の部分を、KaTeX に渡す要素を持つ1つのイベントに置き換える（`math.rs`）。
 ///    位置が要るのはここだけ（数式の範囲はソース文字列から求める）
-/// 3. wikilink をリンクにする（`wikilink.rs`）
-/// 4. 隣り合う Text イベントを結合する。pulldown-cmark は `[` や `]` のたびに Text を
+/// 3. mermaid のコードブロックを、`<div class="mermaid">` の1つのイベントに置き換える（`mermaid.rs`）
+/// 4. wikilink をリンクにする（`wikilink.rs`）
+/// 5. 隣り合う Text イベントを結合する。pulldown-cmark は `[` や `]` や `_` のたびに Text を
 ///    細切れにする（例: `[b] と [c]` → `[` `b` `]` ` と ` ...）ので、
-///    `#tag` を1つの文字列の中から探せるようにする
-/// 5. `#tag` をタグページへのリンクにする（`tag.rs`）
+///    URL と `#tag` を1つの文字列の中から探せるようにする
+/// 6. 生の URL をリンクにする（`autolink.rs`）。URL の中の `#frag` をタグにしないため、tag より前
+/// 7. `#tag` をタグページへのリンクにする（`tag.rs`）
 fn convert<'a>(source: &'a str, titles: &HashMap<String, String>) -> Converted<'a> {
     let parsed: Vec<_> = Parser::new_ext(source, options())
         .into_offset_iter()
         .collect();
-    let protected = protect_math(parsed, source);
-    let (linked, wikilinks) = resolve_wikilinks(protected, titles);
+    let (protected, has_math) = protect_math(parsed, source);
+    let (diagrams, has_mermaid) = resolve_mermaid(protected);
+    let (linked, wikilinks) = resolve_wikilinks(diagrams, titles);
     let merged = TextMergeStream::new(linked.into_iter());
-    let (events, tags) = resolve_tags(merged);
+    let autolinked = resolve_autolinks(merged);
+    let (events, tags) = resolve_tags(autolinked);
 
     Converted {
         events,
         wikilinks,
         tags,
+        has_math,
+        has_mermaid,
     }
 }
 
@@ -95,6 +112,8 @@ pub fn render_markdown(source: &str, titles: &HashMap<String, String>) -> Render
         links: converted.wikilinks.links,
         broken_links: converted.wikilinks.broken,
         tags: converted.tags,
+        has_math: converted.has_math,
+        has_mermaid: converted.has_mermaid,
     }
 }
 
