@@ -127,3 +127,28 @@ pub enum ServerError {
         source: std::io::Error,
     },
 }
+
+/// touch サブコマンド（frontmatter の updated の書き換え）で起きるエラー。
+#[derive(Debug, Error)]
+pub enum TouchError {
+    /// 書き込む日付が YYYY-MM-DD 形式ではない。
+    #[error(
+        "日付を解釈できません: {value:?}\n  原因: touch に渡す日付は YYYY-MM-DD 形式（例: 2026-12-13）である必要があります。\n  対処: `cargo run -- touch \"$(date +%F)\" ../notes/src/foo.md` のように、date コマンドの出力を渡してください。"
+    )]
+    InvalidToday { value: String },
+
+    /// 書き換える前のノートが壊れている（読み込めない・frontmatter が不正・タイトルがない等）。
+    // transparent: NoteError のメッセージ（何が・原因・対処）をそのまま表示する。
+    #[error(transparent)]
+    Note(#[from] NoteError),
+
+    /// 書き換えた内容をファイルに書き込めなかった。
+    #[error(
+        "ファイルを書き込めませんでした: {path}\n  原因: {source}\n  対処: ファイルに書き込み権限があるか、ディスクに空きがあるか確認してください。"
+    )]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
