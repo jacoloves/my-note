@@ -83,3 +83,4 @@ engine/
 | 6 | minijinja テンプレート・CSS（`render.rs`） | 出力ファイル |
 | 7 | `serve`（`server.rs`）＋自動再ビルド | リクエスト解析の単体テスト |
 | 8 | mermaid・数式・URL 自動リンク（`mermaid.rs`・`math.rs`・`autolink.rs`） | コード内不変換・URL の終わり・使うページだけ JS を読む |
+| 9 | frontmatter の `updated` の自動更新（`touch.rs`・`touch` サブコマンド・pre-commit フック） | 書き換えない行が変わらない・壊れたノートで止まる |

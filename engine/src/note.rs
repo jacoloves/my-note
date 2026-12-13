@@ -180,14 +180,7 @@ fn parse_frontmatter(
 /// 形式だけを見る（2026-13-45 のような存在しない日付は通す）。
 /// 日付ライブラリへの依存を増やさないための割り切り。
 fn validate_date(slug: &str, field: &'static str, value: &str) -> Result<String, NoteError> {
-    let bytes = value.as_bytes();
-    let valid = bytes.len() == 10
-        && bytes.iter().enumerate().all(|(i, b)| match i {
-            4 | 7 => *b == b'-',
-            _ => b.is_ascii_digit(),
-        });
-
-    if valid {
+    if is_date_format(value) {
         Ok(value.to_string())
     } else {
         Err(NoteError::InvalidDate {
@@ -196,6 +189,19 @@ fn validate_date(slug: &str, field: &'static str, value: &str) -> Result<String,
             value: value.to_string(),
         })
     }
+}
+
+/// 文字列が YYYY-MM-DD 形式か（数字4桁・`-`・数字2桁・`-`・数字2桁）を返す。
+///
+/// 形式だけを見る（2026-13-45 のような存在しない日付は通す）。
+/// frontmatter の検査（validate_date）と、touch の日付の引数の検査（touch.rs）で共有する。
+pub fn is_date_format(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        })
 }
 
 /// 本文の最初の空でない行が `# タイトル` であれば、タイトルを返す。

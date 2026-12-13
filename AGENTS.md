@@ -65,8 +65,9 @@ updated: 2026-12-03
 ---
 ```
 
-- **当面はノートを作成・更新したエージェント（人間を含む）が手で書く。** 新規なら両方を当日にし、既存ノートの更新では`updated`だけを当日に書き換える。
-- 将来はエンジンのサブコマンドと pre-commit フックで自動化する予定。
+- 新規なら両方を当日にし、既存ノートの更新では`updated`だけを当日に書き換える。ノートを作成・更新したエージェント（人間を含む）が手で書いてよい。
+- `setting.sh` で入れる pre-commit フック（`engine/hooks/touch-updated.sh`）が、コミットするノートの`updated`を当日に書き換える（`created`や frontmatter がなければ足す）。手で書き忘れても、フックの入った環境ではコミット時にそろう。すでに当日なら何もしない。
+- frontmatter が壊れたノートは、フックがコミットを止める。エラーメッセージの「対処」に従って直す。
 
 ## X(Twitter)投稿を発端にしたノート
 
@@ -119,5 +120,5 @@ X上の発言をきっかけにノートを書く場合は、その投稿を中�
 - `notes/src/*.md` — ノートの Markdown ソース
 - `engine/` — Rust 製レンダリングエンジン（開発予定）
 - `describe/` — エンジン写経用の手順書
-- `setting.sh` — リポジトリ限定の git user 設定
+- `setting.sh` — リポジトリ限定の git user 設定と、pre-commit フックの登録
 - `.claude/settings.json` — Claude Code のモデル設定（opusplan）

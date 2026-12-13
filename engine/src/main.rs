@@ -1,10 +1,12 @@
 //! my-note エンジンの CLI。
 //!
-//! step7 時点の使い方（engine/ で実行する）:
+//! step9 時点の使い方（build・serve・確認用の表示は engine/ で実行する）:
 //! - `cargo run -- serve [<dir>] [<out>] [<port>]` … 全ノートを `<out>` に書き出して http://127.0.0.1:<port>/ で配信し、
 //!   ノート・テンプレート・CSS が変わるたびに書き出し直す（省略時は `../notes/src` → `../public`、ポート 3000）
 //! - `cargo run -- build [<dir>] [<out>]`        … 全ノートを HTML にして `<out>` に書き出す
 //!   （省略時は `../notes/src` → `../public`。テンプレートと CSS は engine/templates/・engine/static/）
+//! - `cargo run -- touch <YYYY-MM-DD> <file>...` … 各ノートの frontmatter の updated をその日付に書き換える
+//!   （created・frontmatter がなければ足す。pre-commit フック engine/hooks/touch-updated.sh から呼ぶ）
 //! - `cargo run` / `cargo run -- <dir>`         … ノート一覧と、タグの種類数を表示
 //! - `cargo run -- <dir> <slug>`                … そのノートの本文を HTML にして表示し、
 //!   続けてバックリンク（🔗 リンクされているノート）とタグを表示
@@ -17,10 +19,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use my_note_engine::note::load_notes;
+use my_note_engine::error::TouchError;
+use my_note_engine::note::{is_date_format, load_notes};
 use my_note_engine::render::{BuildSummary, Renderer, write_site};
 use my_note_engine::server::{bind, parse_port, serve};
 use my_note_engine::site::{Page, Site};
+use my_note_engine::touch::touch_file;
 use my_note_engine::watch::watch;
 
 /// ノートのディレクトリの既定値（engine/ から見たパス）。
@@ -40,6 +44,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("build") => run_build(&args[1..]),
         Some("serve") => run_serve(&args[1..]),
+        Some("touch") => run_touch(&args[1..]),
         _ => run_show(&args),
     }
 }
@@ -115,6 +120,49 @@ fn run_serve(args: &[String]) -> ExitCode {
         POLL_INTERVAL.as_millis()
     );
     serve(&listener, &out, &build_lock)
+}
+
+/// `touch <YYYY-MM-DD> <file>...`: 各ノートの frontmatter の updated を、その日付に書き換える。
+///
+/// 1件失敗しても残りは続け、最後に失敗があれば終了コード 1 で終える（pre-commit フックがコミットを止める）。
+fn run_touch(args: &[String]) -> ExitCode {
+    let Some((today, files)) = args.split_first() else {
+        eprintln!(
+            "エラー: touch に日付が渡されていません\n  原因: `touch <YYYY-MM-DD> <file>...` の形で、日付とノートのパスが必要です。\n  対処: `cargo run -- touch \"$(date +%F)\" ../notes/src/foo.md` のように実行してください。"
+        );
+        return ExitCode::FAILURE;
+    };
+    // 日付の誤りはどのノートでも同じなので、ノートごとに出さず、先に1回だけ確かめる。
+    if !is_date_format(today) {
+        let err = TouchError::InvalidToday {
+            value: today.clone(),
+        };
+        eprintln!("エラー: {err}");
+        return ExitCode::FAILURE;
+    }
+
+    let mut failed = 0;
+    for file in files {
+        match touch_file(Path::new(file), today) {
+            Ok(true) => println!("updated を {today} にしました: {file}"),
+            // すでに today のノートは、何も表示しない。
+            Ok(false) => {}
+            Err(err) => {
+                eprintln!("エラー: {err}");
+                failed += 1;
+            }
+        }
+    }
+
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!(
+            "{} 件中 {failed} 件のノートを書き換えられませんでした",
+            files.len()
+        );
+        ExitCode::FAILURE
+    }
 }
 
 /// serve 用: 書き出して、結果を1行で表示する（失敗したらエラーを表示するだけ）。

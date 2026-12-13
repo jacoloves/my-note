@@ -13,5 +13,6 @@ pub mod render;
 pub mod server;
 pub mod site;
 pub mod tag;
+pub mod touch;
 pub mod watch;
 pub mod wikilink;
