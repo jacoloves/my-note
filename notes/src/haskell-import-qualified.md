@@ -70,7 +70,7 @@ seen = IntSet.empty
 
 ## IntSet
 
-`Int` 専用の集合（`containers` パッケージ）。内部は基数木（big-endian patricia tree）で、ハッシュテーブルの [[cpp-unordered-set|unordered_set]] とは構造が違う。`member`・`insert`・`delete` は O(min(n, W))（W は `Int` のビット数）。`size` は O(n)。
+`Int` 専用の集合（`containers` パッケージ）。ハッシュテーブルではなく、キーのビット列で分岐する木。詳しくは [[haskell-intset|IntSet の内部構造]]。
 
 #haskell
 
