@@ -1,6 +1,6 @@
 ---
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Haskell の IOUArray
@@ -58,6 +58,8 @@ main = do
 `STUArray s` は `ST` モナド版。`IOUArray` の中身は `STUArray RealWorld`。外から見て純粋な関数の中で書き換えたいだけなら、`STUArray` と `runSTUArray` を使うと結果が `UArray` で返る。
 
 qualified import については [[haskell-import-qualified]]。`Int` の集合を持つだけなら [[haskell-intset|IntSet]] もある（こちらは不変）。添字が `0..n` の訪問済みフラグのように範囲が決まっていて密なら、`IOUArray Int Bool` が向く。
+
+リストから一度に集計するだけなら、不変の配列を作る [[haskell-accumarray|accumArray]] で足りる。
 
 #haskell #データ構造
 
