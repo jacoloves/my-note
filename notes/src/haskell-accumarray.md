@@ -1,11 +1,11 @@
 ---
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-26
 ---
 
 # Haskell の accumArray
 
-`accumArray` は、`(添字, 値)` のリストから配列を作るとき、**同じ添字の値を関数で畳み込む**関数。ヒストグラムや、添字ごとのグループ分けに使う。`Data.Array` にある。
+`accumArray` は、`(添字, 値)` のリストから配列を作るとき、**同じ添字の値を関数で畳み込む**関数。ヒストグラムや、添字ごとのグループ分けに使う。[[haskell-data-array|Data.Array]] にある。
 
 ```haskell
 accumArray :: Ix i => (e -> a -> e) -> e -> (i, i) -> [(i, a)] -> Array i e

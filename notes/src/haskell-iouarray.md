@@ -1,11 +1,11 @@
 ---
 created: 2026-12-21
-updated: 2026-12-22
+updated: 2026-12-26
 ---
 
 # Haskell の IOUArray
 
-`IOUArray` は、`IO` の中で書き換えられる unboxed（値をポインタ経由でなく直接並べる）な配列。`array` パッケージの `Data.Array.IO` にある。`IOUArray i e` の `i` が添字（`Ix` のインスタンス）、`e` が要素。
+`IOUArray` は、`IO` の中で書き換えられる unboxed（値をポインタ経由でなく直接並べる）な配列。`array` パッケージの [[haskell-data-array-io|Data.Array.IO]] にある。`IOUArray i e` の `i` が添字（`Ix` のインスタンス）、`e` が要素。
 
 ```haskell
 import Data.Array.IO (IOUArray, getElems)

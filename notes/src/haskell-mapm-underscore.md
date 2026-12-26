@@ -1,6 +1,6 @@
 ---
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-26
 ---
 
 # Haskell の mapM_
@@ -66,7 +66,7 @@ main =
     putStrLn s
 ```
 
-`forM_` と `traverse_` などは `Control.Monad` や `Data.Foldable` から import する（`mapM_` と `sequence_` は `Prelude` にもある）。
+`forM_` と `traverse_` などは [[haskell-control-monad|Control.Monad]] や `Data.Foldable` から import する（`mapM_` と `sequence_` は `Prelude` にもある）。
 
 ## リスト以外にも使える
 
