@@ -26,6 +26,18 @@ my-project/
 - `src/bin/*.rs`は1ファイル1バイナリ。バイナリ名はファイル名。
 - 複数ファイルにしたいときは`src/bin/<名前>/main.rs`と補助モジュールを置く。バイナリ名はディレクトリ名になる。
 
+## パッケージの作り方（`cargo new`と`cargo init`）
+
+どちらも`Cargo.toml`・`src/main.rs`・`.gitignore`など同じ種類のものを作る。違いは作る場所だけで、どちらを使うべきという決まりはない。
+
+| | `cargo new <name>` | `cargo init` |
+|---|---|---|
+| 作る場所 | 新しいディレクトリ`<name>/`を作り、その中に置く | すでにあるディレクトリ（通常はカレント）に置く |
+| 典型的な流れ | `cargo new foo && cd foo` | `mkdir foo && cd foo && cargo init` |
+| 向く場面 | 空の状態から新規に始める。既存リポジトリ内に別crateを足す | `ghq`やcloneで作った既存のリポジトリ、すでにファイルがあるディレクトリ |
+
+`--lib`や`--vcs none`などのオプションは両方で使える。`ghq`でリポジトリを先に作る運用なら`cargo init`が流れに合う（これは違いからの推測。公式の推奨ではない）。
+
 ## ビルドと実行
 
 ```bash
@@ -59,6 +71,9 @@ path = "src/tools/foo.rs"
 - [Cargo Targets - The Cargo Book](https://doc.rust-lang.org/cargo/reference/cargo-targets.html)
 - [The Manifest Format（default-run）- The Cargo Book](https://doc.rust-lang.org/cargo/reference/manifest.html)
 - [cargo build（--bins）- The Cargo Book](https://doc.rust-lang.org/cargo/commands/cargo-build.html)
+- [Cargo new vs. cargo init - Rust users forum](https://users.rust-lang.org/t/cargo-new-vs-cargo-init/40794)
+- [cargo-init(1) - man page](https://man.archlinux.org/man/extra/rust/cargo-init.1.en)
+- [cargo-new(1) - man page](https://manpages.debian.org/testing/cargo/cargo-new.1.en.html)
 - [Conventions - Rust By Example](https://doc.rust-lang.org/rust-by-example/cargo/conventions.html)
 
 #rust #cargo
