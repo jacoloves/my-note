@@ -47,6 +47,10 @@ flowchart LR
 
 `mmap`と組み合わせたときのトレードオフ（ページフォルト、ファイルの書き換え、信頼できないファイルの検証）は、今回の検索では裏が取れていない。推測では書かない。
 
+## 関連
+
+- 確保を減らす方向の話として、[[object-pool|オブジェクトプール]]がある。
+
 ## 出典
 
 - [Zero copy - Wikipedia](https://www.wikipedia.com/wiki/Zero-copy)
