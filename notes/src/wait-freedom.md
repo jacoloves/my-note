@@ -16,7 +16,7 @@ updated: 2026-12-30
 
 - 具体的なウェイトフリーのデータ構造の例と、そのコスト。
 
-## ## [[progress-guarantee-moc]]の中での位置づけ
+## [[progress-guarantee-moc]]の中での位置づけ
 
 非ブロッキングの最上位。
 

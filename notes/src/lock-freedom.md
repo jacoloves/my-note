@@ -21,7 +21,7 @@ updated: 2026-12-30
 
 - CAS やABA問題など、実装の詳細。
 
-## ## [[progress-guarantee-moc]]の中での位置づけ
+## [[progress-guarantee-moc]]の中での位置づけ
 
 非ブロッキングの中間。システム全体の進行を保証する。
 
