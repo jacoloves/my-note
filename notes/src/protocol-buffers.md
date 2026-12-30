@@ -24,6 +24,10 @@ updated: 2026-12-30
 
 [[flatbuffers|FlatBuffers]]との比較表は、そちらのノートにまとめてある。
 
+## [[serialization-moc]]の中での位置づけ
+
+形式の1つ。デコードが要る側。
+
 ## 出典
 
 - [Encoding - Protocol Buffers Documentation](https://protobuf.dev/programming-guides/encoding/)

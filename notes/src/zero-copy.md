@@ -51,6 +51,10 @@ flowchart LR
 
 - 確保を減らす方向の話として、[[object-pool|オブジェクトプール]]がある。
 
+## [[serialization-moc]]の中での位置づけ
+
+考え方の1つ。デシリアライズの文脈で[[flatbuffers|FlatBuffers]]を支える。
+
 ## 出典
 
 - [Zero copy - Wikipedia](https://www.wikipedia.com/wiki/Zero-copy)
