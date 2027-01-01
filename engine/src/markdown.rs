@@ -5,6 +5,7 @@
 //! - step8: mermaid のコードブロックを `<div class="mermaid">` にする（`mermaid.rs`）
 //! - step3: `[[wikilink]]`（`wikilink.rs`）
 //! - step8: 生の URL をリンクにする（`autolink.rs`）
+//! - step10: 単独の段落の X の投稿 URL を、埋め込みの blockquote にする（`xpost.rs`）
 //! - step4: `#tag`（`tag.rs`）
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use crate::math::protect_math;
 use crate::mermaid::resolve_mermaid;
 use crate::tag::resolve_tags;
 use crate::wikilink::{WikiLinks, resolve_wikilinks};
+use crate::xpost::resolve_x_posts;
 
 /// 1つのノートを HTML にした結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +34,8 @@ pub struct Rendered {
     pub has_math: bool,
     /// mermaid の図があるか。あるページだけ mermaid.js を読み込む（step8）。
     pub has_mermaid: bool,
+    /// X の投稿の埋め込みがあるか。あるページだけ X の widgets.js を読み込む（step10）。
+    pub has_x_post: bool,
 }
 
 /// 変換層を通した結果（イベント列と、途中で見つかったもの）。
@@ -46,6 +50,8 @@ struct Converted<'a> {
     has_math: bool,
     /// mermaid の図があったか。
     has_mermaid: bool,
+    /// X の投稿の埋め込みがあったか。
+    has_x_post: bool,
 }
 
 /// 有効にする Markdown 拡張。
@@ -74,7 +80,9 @@ fn options() -> Options {
 ///    細切れにする（例: `[b] と [c]` → `[` `b` `]` ` と ` ...）ので、
 ///    URL と `#tag` を1つの文字列の中から探せるようにする
 /// 6. 生の URL をリンクにする（`autolink.rs`）。URL の中の `#frag` をタグにしないため、tag より前
-/// 7. `#tag` をタグページへのリンクにする（`tag.rs`）
+/// 7. 自動リンク1つだけの段落のうち、X の投稿の URL を埋め込みにする（`xpost.rs`）。
+///    生の URL が autolink でリンクになった後でないと見分けられないので、autolink より後
+/// 8. `#tag` をタグページへのリンクにする（`tag.rs`）
 fn convert<'a>(source: &'a str, titles: &HashMap<String, String>) -> Converted<'a> {
     let parsed: Vec<_> = Parser::new_ext(source, options())
         .into_offset_iter()
@@ -84,7 +92,8 @@ fn convert<'a>(source: &'a str, titles: &HashMap<String, String>) -> Converted<'
     let (linked, wikilinks) = resolve_wikilinks(diagrams, titles);
     let merged = TextMergeStream::new(linked.into_iter());
     let autolinked = resolve_autolinks(merged);
-    let (events, tags) = resolve_tags(autolinked);
+    let (embedded, has_x_post) = resolve_x_posts(autolinked);
+    let (events, tags) = resolve_tags(embedded);
 
     Converted {
         events,
@@ -92,6 +101,7 @@ fn convert<'a>(source: &'a str, titles: &HashMap<String, String>) -> Converted<'
         tags,
         has_math,
         has_mermaid,
+        has_x_post,
     }
 }
 
@@ -114,6 +124,7 @@ pub fn render_markdown(source: &str, titles: &HashMap<String, String>) -> Render
         tags: converted.tags,
         has_math: converted.has_math,
         has_mermaid: converted.has_mermaid,
+        has_x_post: converted.has_x_post,
     }
 }
 

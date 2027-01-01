@@ -16,3 +16,4 @@ pub mod tag;
 pub mod touch;
 pub mod watch;
 pub mod wikilink;
+pub mod xpost;

@@ -125,6 +125,8 @@ impl Renderer {
                 // 数式・図があるページだけ、KaTeX・mermaid.js を読み込むのに使う（step8）。
                 has_math => page.rendered.has_math,
                 has_mermaid => page.rendered.has_mermaid,
+                // X の投稿の埋め込みがあるページだけ、widgets.js を読み込むのに使う（step10）。
+                has_x_post => page.rendered.has_x_post,
             },
         )
     }
@@ -530,5 +532,19 @@ mod tests {
         assert_eq!(flags("m"), "math|");
         assert_eq!(flags("d"), "|mermaid");
         assert_eq!(flags("p"), "|");
+    }
+
+    /// X の投稿の埋め込みがあるかを、テンプレートに has_x_post で渡す
+    #[test]
+    fn note_passees_x_post_flag() {
+        let site = Site::build(vec![
+            note("x", "投稿", None, "https://x.com/jack/status/20"),
+            note("p", "本文だけ", None, "本文"),
+        ]);
+        let r = renderer("note.html.jinja", "{% if has_x_post %}x{% endif %}");
+        let flag = |slug: &str| r.note(&site, site.page(slug).unwrap()).unwrap();
+
+        assert_eq!(flag("x"), "x");
+        assert_eq!(flag("p"), "");
     }
 }

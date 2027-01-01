@@ -2,7 +2,7 @@
 //!
 //! ノートは build_site.rs と同じ tests/fixtures/site/ を使う:
 //! - hub.md    … leaf-a（2回）と leaf-b にリンク。#moc
-//! - leaf-a.md … hub と、存在しない missing にリンク。#rust #moc
+//! - leaf-a.md … hub と、存在しない missing にリンク。X の投稿の URL がある。#rust #moc
 //! - leaf-b.md … コードの中にだけ [[hub]] を書く。数式・URL・mermaid の図がある。#rust
 //!
 //! 出力先は cargo が統合テスト用に用意する一時ディレクトリ（CARGO_TARGET_TMPDIR、target/tmp）。
@@ -60,6 +60,7 @@ fn writes_all_pages() {
         "style.css",
         "katex-init.js",
         "mermaid-init.js",
+        "x-init.js",
     ] {
         assert!(out.join(file).is_file(), "{file} がありません");
     }
@@ -113,6 +114,34 @@ fn note_page_loads_katex_and_mermaid_only_when_used() {
     let hub = read(out.join("hub.html"));
     assert!(!hub.contains("katex"), "{hub}");
     assert!(!hub.contains("mermaid"), "{hub}");
+}
+
+/// X の投稿のあるページだけが widgets.js を読み込み、本文は埋め込みの blockquote になる
+#[test]
+fn note_page_loads_x_widgets_only_when_used() {
+    let out = out_dir("x_widgets");
+    build(&out).unwrap();
+
+    let leaf_a = read(out.join("leaf-a.html"));
+    for expected in [
+        // <head> の読み込み
+        "<meta name=\"twitter:dnt\" content=\"on\">",
+        "src=\"x-init.js\"",
+        "src=\"https://platform.x.com/widgets.js\"",
+        // 本文
+        "<blockquote class=\"twitter-tweet\" data-dnt=\"true\"><p><a href=\"https://x.com/jack/status/20\">",
+    ] {
+        assert!(
+            leaf_a.contains(expected),
+            "{expected} がありません\n{leaf_a}"
+        );
+    }
+
+    // 投稿のないページは読み込まない
+    for slug in ["hub", "leaf-b"] {
+        let html = read(out.join(format!("{slug}.html")));
+        assert!(!html.contains("widgets.js"), "{html}");
+    }
 }
 
 /// タグページは tags/ の中にあるので、ノートと CSS へのリンクに ../ が付く
