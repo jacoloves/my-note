@@ -15,6 +15,15 @@
 <script defer src="https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js" integrity="sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO" crossorigin="anonymous"></script>
 <script defer src="{{ root }}mermaid-init.js"></script>
 {% endif %}
+{#- X の投稿の埋め込みがあるページだけ、X の widgets.js を読む（step10）。
+    - widgets.js にはバージョンを固定した URL がない。X が中身を更新すると integrity と合わなくなり読めなくなるので、SRI は付けない
+    - twitter:dnt: このページの埋め込みを、X のおすすめや広告のパーソナライズに使わせない
+    - x-init.js を先に書く: defer は書いた順に実行するので、widgets.js が blockquote を読む前に配色を決められる -#}
+{% if has_x_post %}
+<meta name="twitter:dnt" content="on">
+<script defer src="{{ root }}x-init.js"></script>
+<script defer src="https://platform.x.com/widgets.js" charset="utf-8"></script>
+{% endif %}
 {% endblock %}
 {% block main %}
 <article class="note">

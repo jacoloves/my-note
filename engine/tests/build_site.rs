@@ -2,7 +2,7 @@
 //!
 //! テスト用のノートは tests/fixtures/site/ に置いてある:
 //! - hub.md    … leaf-a（2回）と leaf-b にリンク。#moc
-//! - leaf-a.md … hub と、存在しない missing にリンク。#rust #moc
+//! - leaf-a.md … hub と、存在しない missing にリンク。X の投稿の URL がある。#rust #moc
 //! - leaf-b.md … コードの中にだけ [[hub]] を書く。数式・URL・mermaid の図がある。#rust
 
 use std::path::PathBuf;
