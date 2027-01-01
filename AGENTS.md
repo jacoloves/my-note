@@ -119,6 +119,5 @@ X上の発言をきっかけにノートを書く場合は、その投稿を中�
 
 - `notes/src/*.md` — ノートの Markdown ソース
 - `engine/` — Rust 製レンダリングエンジン（開発予定）
-- `describe/` — エンジン写経用の手順書
 - `setting.sh` — リポジトリ限定の git user 設定と、pre-commit フックの登録
 - `.claude/settings.json` — Claude Code のモデル設定（opusplan）

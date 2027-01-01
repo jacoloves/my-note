@@ -1,6 +1,6 @@
 ---
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2027-01-01
 ---
 
 # 何も送らない接続で1スレッドのサーバがどれだけ待たされるかの実験
@@ -12,7 +12,7 @@ updated: 2026-12-09
 ## 環境と素材
 
 - macOS、Rust 1.92（cargo 1.92.0）
-- サーバ: my-note のレンダリングエンジンの `serve` サブコマンド（std の `TcpListener` だけで書いた、接続を1つずつ順番に処理するサーバ）。手順は `describe/step7-serve.md`
+- サーバ: my-note のレンダリングエンジンの `serve` サブコマンド（std の `TcpListener` だけで書いた、接続を1つずつ順番に処理するサーバ）。
 - 接続ごとに `TcpStream::set_read_timeout` を設定し、その長さを変えて測る
 
 サーバの accept ループの要点:
